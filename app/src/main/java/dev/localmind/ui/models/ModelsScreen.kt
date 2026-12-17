@@ -198,6 +198,14 @@ fun ModelsScreen(
                 }
             }
 
+            state.templateInfo?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(it, style = LM.type.caption, color = LM.colors.text3)
+            }
+            state.compatibility?.let {
+                Text(it, style = LM.type.caption, color = LM.colors.text2)
+            }
+
             (state.message ?: state.error)?.let {
                 Spacer(Modifier.height(10.dp))
                 Text(

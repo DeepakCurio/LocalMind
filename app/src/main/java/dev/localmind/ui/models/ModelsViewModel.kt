@@ -10,6 +10,8 @@ import dev.localmind.data.model.Integrity
 import dev.localmind.data.model.InstalledModel
 import dev.localmind.data.model.ModelCatalog
 import dev.localmind.data.model.ModelEntry
+import dev.localmind.inference.ChatTemplateRegistry
+import dev.localmind.inference.ModelCompatibility
 import dev.localmind.inference.ModelManifest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +45,10 @@ data class ModelsUiState(
     val error: String? = null,
     val message: String? = null,
     val needsUnverifiedConfirm: ModelEntry? = null,
+    /** Compatibility verdict for the installed file, when one has been checked. */
+    val compatibility: String? = null,
+    /** Chat template family and whether it understands tool calls. */
+    val templateInfo: String? = null,
     /** Cached by refresh(): the index walk is suspend and must not run on a draw. */
     val indexedFiles: Int = 0,
 )
@@ -213,17 +219,46 @@ class ModelsViewModel(
         viewModelScope.launch {
             val entry = ModelCatalog.byFileName(fileName)
             val installed = container.models.installed().firstOrNull { it.name == fileName }
+
+            // Refuse a file the engine would load into garbage: wrong
+            // architecture, no chat template, or no layer metadata.
+            val manifest = installed?.manifest
+            if (manifest == null) {
+                _state.update {
+                    it.copy(error = "$fileName is not a readable GGUF. Verify or delete it.")
+                }
+                return@launch
+            }
+            val budgetNow = container.resources.budget(
+                manifest,
+                installed.sizeBytes,
+                _state.value.contextSize,
+                currentLoad(),
+            )
+            val verdict = ModelCompatibility.check(
+                manifest = manifest,
+                expectedArchitecture = entry?.architecture,
+                requestedContext = _state.value.contextSize,
+                availableRamMb = budgetNow.availableMb,
+                estimatedPeakMb = budgetNow.totalMb,
+            )
+            val template = ChatTemplateRegistry.inspect(manifest)
+            _state.update {
+                it.copy(
+                    compatibility = verdict.summary,
+                    templateInfo = "${template.family} template · " +
+                        if (template.supportsToolCalls) "native tool calls" else "text tool protocol",
+                )
+            }
+            if (!verdict.ok) {
+                _state.update { it.copy(error = verdict.blockers.first()) }
+                return@launch
+            }
             if (installed != null && entry?.sha256 != null && installed.integrity == Integrity.MISMATCH) {
                 _state.update { it.copy(error = "Refusing to load: the checksum does not match.") }
                 return@launch
             }
-            val manifest = installed?.manifest
-            val fit = container.resources.budget(
-                manifest,
-                installed?.sizeBytes ?: 0,
-                _state.value.contextSize,
-                currentLoad(),
-            )
+            val fit = budgetNow
             if (fit.verdict == ResourceManager.Verdict.WONT_FIT) {
                 _state.update {
                     it.copy(error = "Not enough free memory: estimated peak ${fit.totalMb} MB, free ${fit.availableMb} MB")
