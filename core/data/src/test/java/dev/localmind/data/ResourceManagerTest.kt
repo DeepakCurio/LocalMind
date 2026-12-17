@@ -81,8 +81,9 @@ class ResourceManagerTest {
 
     @Test
     fun `recommended context drops to 2048 when 4096 does not fit comfortably`() {
-        // Sized so that 2048 fits but 4096 does not have the safety margin.
-        val manager = ResourceManager(FakeMemory(available = 2200))
+        // 2048 fits inside the safety margin, 4096 does not: 1900 MB is between
+        // the two peaks for this model and context pair.
+        val manager = ResourceManager(FakeMemory(available = 1900))
         assertEquals(2048, manager.recommendedContext(manifest(), modelBytes))
     }
 

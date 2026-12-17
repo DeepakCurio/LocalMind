@@ -55,9 +55,15 @@ data class ToolResult(
     val preview: String? = null,
     /** Id of an artifact this call created, e.g. a pending patch proposal. */
     val artifactId: String? = null,
-    /** Bytes the model will receive; counted against the task budget. */
-    val contentBytes: Int by lazy(LazyThreadSafetyMode.NONE) { content.toByteArray(Charsets.UTF_8).size },
 ) {
+    /**
+     * Bytes the model will receive, counted against the task budget.
+     * Computed once, on demand: large tool output should not be encoded twice.
+     */
+    val contentBytes: Int by lazy(LazyThreadSafetyMode.NONE) {
+        content.toByteArray(Charsets.UTF_8).size
+    }
+
     companion object {
         fun error(
             message: String,

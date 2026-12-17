@@ -134,7 +134,9 @@ void pin_to_cores(jlong mask) {
         if ((mask >> i) & 1LL) CPU_SET(i, &set);
     }
     if (CPU_COUNT(&set) == 0) return;
-    int rc = pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
+    // bionic does not ship pthread_setaffinity_np; pid 0 means "this thread",
+    // which is what we want: the workers are created on this thread.
+    int rc = sched_setaffinity(0, sizeof(set), &set);
     if (rc != 0) LOGW("could not pin to mask %lld (rc=%d)", static_cast<long long>(mask), rc);
 }
 
@@ -439,12 +441,6 @@ Java_dev_localmind_inference_NativeLlama_completion(JNIEnv * env, jclass, jlong 
         LOGE("could not allocate a batch");
         return JNI_FALSE;
     }
-
-    auto fail = [&](const char * what, int code) {
-        LOGE("%s (code %d)", what, code);
-        llama_batch_ext_free(batch);
-        return JNI_FALSE;
-    };
 
     // --- prefill, chunked by n_batch -------------------------------------
     const auto prefill_start = Clock::now();

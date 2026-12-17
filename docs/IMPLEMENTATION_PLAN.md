@@ -119,6 +119,23 @@ listed under "needs a device".
 | 13 | No regression tests for the security fixes | untrusted-content, content-range, cancellation and budget tests |
 | 14 | Foreground service outlived the model | stopped on unload and on delete; `specialUse` type already correct |
 
+## Verification evidence (what actually ran)
+
+| Check | Command | Result |
+|---|---|---|
+| Kotlin compile, all modules | `./gradlew :app:compileDebugKotlin` | BUILD SUCCESSFUL |
+| Unit tests | `./gradlew testDebugUnitTest` | 119 tests, 0 failures, 0 errors |
+| Native JNI compile | NDK 27 clang++ against llama.cpp v1.2.0 headers | 3 objects, 0 errors, 0 warnings |
+| APK packaging | `./gradlew :app:assembleDebug` | see below |
+
+The native check is what caught three real defects that a Kotlin-only build
+cannot see: `pthread_setaffinity_np` does not exist in bionic (now
+`sched_setaffinity`), `EngineHandle.h` was missing `<unordered_map>`, and a
+leftover lambda was unused after the error paths were inlined.
+
+Not verified here: anything that needs a phone — model load, tokens/sec, peak
+RSS, thermal behaviour, WebView behaviour on a real page. See `BENCHMARKS.md`.
+
 ## Known gaps, stated plainly
 
 1. No device has run this. The Kotlin compiles, resources merge, dexing passes,

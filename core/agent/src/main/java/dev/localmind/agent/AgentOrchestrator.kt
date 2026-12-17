@@ -377,7 +377,7 @@ class AgentOrchestrator(
             // Tool output grows the prompt every round. Without this the loop
             // overruns the context and the engine silently drops the oldest
             // tokens — including the system prompt.
-            trimToBudget(messages, config, send)
+            trimToBudget(messages, config) { event -> send(event) }
         }
 
         // --- verify and finish ---------------------------------------------

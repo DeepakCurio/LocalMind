@@ -43,6 +43,8 @@ data class ModelsUiState(
     val error: String? = null,
     val message: String? = null,
     val needsUnverifiedConfirm: ModelEntry? = null,
+    /** Cached by refresh(): the index walk is suspend and must not run on a draw. */
+    val indexedFiles: Int = 0,
 )
 
 class ModelsViewModel(
@@ -68,8 +70,12 @@ class ModelsViewModel(
     fun refresh() {
         viewModelScope.launch {
             val storage = container.probe.storage()
+            val indexedFiles = runCatching {
+                container.indexer.walk(maxFiles = 400).first.size
+            }.getOrDefault(0)
             _state.update {
                 it.copy(
+                    indexedFiles = indexedFiles,
                     freeStorageGb = storage.freeGb,
                     freeMemoryMb = container.probe.memory().availableMb,
                     profile = container.resources.profile(),
@@ -116,11 +122,11 @@ class ModelsViewModel(
     private fun currentLoad(): ResourceManager.ExtraLoad {
         val stats = container.engine.stats()
         val browserAttached = container.webController.isAttached()
-        val indexedFiles = runCatching { container.indexer.walk(maxFiles = 400).first.size }.getOrDefault(0)
         return ResourceManager.ExtraLoad(
             measuredPeakMb = stats.peakRssMb,
             browserMb = if (browserAttached) 220 else 0,
-            indexMb = (indexedFiles * 3L).coerceIn(0, 120),
+            // ~3 MB per indexed file, capped: the index is metadata, not content.
+            indexMb = (_state.value.indexedFiles * 3L).coerceIn(0, 120),
             concurrentJobMb = 0,
         )
     }
