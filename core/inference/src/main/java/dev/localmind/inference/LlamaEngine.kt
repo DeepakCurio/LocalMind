@@ -20,6 +20,13 @@ class LlamaEngine : InferenceEngine {
 
     private val manager = ModelLifecycleManager()
 
+    /**
+     * True when the native library is present and loaded in this process.
+     * The truth is the load result, not a build-time flag: a stale flag once
+     * made a packaged engine look missing.
+     */
+    val engineAvailable: Boolean get() = NativeLlama.available
+
     override val isLoaded: Boolean get() = manager.isLoaded
     override val engineState: StateFlow<EngineState> get() = manager.state
 

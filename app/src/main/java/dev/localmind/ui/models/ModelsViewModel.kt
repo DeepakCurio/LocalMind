@@ -51,6 +51,8 @@ data class ModelsUiState(
     val templateInfo: String? = null,
     /** Cached by refresh(): the index walk is suspend and must not run on a draw. */
     val indexedFiles: Int = 0,
+    /** Free-form URL for a GGUF the catalog does not know about. */
+    val directUrl: String = "",
 )
 
 class ModelsViewModel(
@@ -85,7 +87,7 @@ class ModelsViewModel(
                     freeStorageGb = storage.freeGb,
                     freeMemoryMb = container.probe.memory().availableMb,
                     profile = container.resources.profile(),
-                    engineBuilt = dev.localmind.inference.BuildConfig.NATIVE_ENGINE,
+                    engineBuilt = container.engine.engineAvailable,
                     installed = container.models.installed(),
                 )
             }
@@ -135,6 +137,38 @@ class ModelsViewModel(
             indexMb = (_state.value.indexedFiles * 3L).coerceIn(0, 120),
             concurrentJobMb = 0,
         )
+    }
+
+    fun onDirectUrlChange(value: String) = _state.update { it.copy(directUrl = value) }
+
+    /**
+     * Downloads any GGUF by URL. The catalog is a convenience, not a gate: if a
+     * host serves a file the user wants, they can name it directly.
+     */
+    fun downloadFromUrl(url: String) {
+        val clean = url.trim()
+        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            _state.update { it.copy(error = "Paste a full https URL to a .gguf file") }
+            return
+        }
+        val fileName = clean.substringAfterLast('/').substringBefore('?')
+            .takeIf { it.endsWith(".gguf", true) }
+            ?: "imported-${System.currentTimeMillis()}.gguf"
+        val entry = ModelEntry(
+            id = "direct-${fileName.hashCode()}",
+            label = fileName,
+            fileName = fileName,
+            sizeBytes = 0L,
+            quant = "unknown",
+            sourceRepo = "",
+            directUrl = clean,
+            sha256 = null,
+            license = "from the URL you provided",
+            architecture = "unknown",
+            role = dev.localmind.data.model.Role.EXPERIMENTAL,
+            notes = "Downloaded from a URL you provided. No checksum is recorded, so it is unverified.",
+        )
+        download(entry, allowUnverified = true)
     }
 
     fun download(entry: ModelEntry, allowUnverified: Boolean = false) {

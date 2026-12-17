@@ -7,7 +7,16 @@ plugins {
 // scripts/fetch-llama-cpp.sh. When it is absent the module still compiles and
 // the app still runs — it just reports "engine not built" instead of crashing.
 val llamaCppDir = rootProject.file("libs/llama.cpp")
-val hasEngine = File(llamaCppDir, "CMakeLists.txt").exists()
+
+// Two ways to have the engine: the source tree (Gradle builds it), or a
+// prebuilt library already sitting in jniLibs (built by
+// scripts/build-native.sh). Both mean "this APK can run a model".
+val prebuiltEngine = rootProject
+    .file("app/src/main/jniLibs/arm64-v8a/liblocalmind_llama.so")
+    .exists()
+val hasSources = File(llamaCppDir, "CMakeLists.txt").exists()
+val hasEngine = hasSources || prebuiltEngine
+val buildFromSource = hasSources && !prebuiltEngine
 val useVulkan = (project.findProperty("localmind.vulkan") as String?)?.toBoolean() ?: false
 
 android {
@@ -21,7 +30,7 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
-        if (hasEngine) {
+        if (buildFromSource) {
             externalNativeBuild {
                 cmake {
                     arguments += listOf(
@@ -36,7 +45,7 @@ android {
         }
     }
 
-    if (hasEngine) {
+    if (buildFromSource) {
         externalNativeBuild {
             cmake {
                 path = file("src/main/cpp/CMakeLists.txt")

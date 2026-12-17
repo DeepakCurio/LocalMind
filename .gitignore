@@ -19,3 +19,7 @@ libs/llama.cpp/
 # OS noise
 .DS_Store
 Thumbs.db
+
+# Native libraries are built, not committed (66 MB of binaries).
+# Run scripts/build-native.sh, or let CI build them.
+app/src/main/jniLibs/

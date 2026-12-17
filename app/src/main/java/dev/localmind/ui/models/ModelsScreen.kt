@@ -50,6 +50,8 @@ fun ModelsScreen(
     onImport: (Uri, String) -> Unit,
     onUnload: () -> Unit,
     onDismissUnverified: () -> Unit,
+    onDirectUrlChange: (String) -> Unit,
+    onDownloadUrl: () -> Unit,
 ) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImport(uri, "imported-model.gguf")
@@ -118,6 +120,35 @@ fun ModelsScreen(
 
             Spacer(Modifier.height(10.dp))
             SecondaryButton("Apna GGUF import karo", modifier = Modifier.fillMaxWidth()) { picker.launch(arrayOf("*/*")) }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .border(1.dp, LM.colors.line2, RoundedCornerShape(11.dp))
+                    .background(LM.colors.surface)
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+            ) {
+                if (state.directUrl.isEmpty()) {
+                    Text(
+                        "https://host/path/model.gguf",
+                        style = LM.type.body,
+                        color = LM.colors.text3,
+                        maxLines = 1,
+                    )
+                }
+                androidx.compose.foundation.text.BasicTextField(
+                    value = state.directUrl,
+                    onValueChange = onDirectUrlChange,
+                    singleLine = true,
+                    textStyle = LM.type.body.copy(color = LM.colors.text),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(LM.colors.signal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            SecondaryButton("URL se download karo", modifier = Modifier.fillMaxWidth(), onClick = onDownloadUrl)
 
             Spacer(Modifier.height(18.dp))
             SectionLabel("INSTALLED")

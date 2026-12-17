@@ -250,6 +250,8 @@ fun AppRoot(container: AppContainer) {
                         onImport = modelsVm::import,
                         onUnload = { settingsVm.unloadModel() },
                         onDismissUnverified = modelsVm::dismissUnverified,
+                        onDirectUrlChange = modelsVm::onDirectUrlChange,
+                        onDownloadUrl = { modelsVm.downloadFromUrl(modelsState.directUrl) },
                     )
                 }
             }

@@ -37,15 +37,24 @@ build output. It will not refactor your repository.
 git clone <this repo> && cd Local-Coding-AI
 ./scripts/fetch-llama-cpp.sh      # llama.cpp v1.2.0, pinned commit
 ./gradlew :app:assembleDebug
-./gradlew test                    # 88 unit tests, no device needed
+./gradlew test                    # 141 unit tests, no device needed
+```
+
+On a machine with little RAM, build the native library separately and let
+Gradle package it (ninja under Gradle uses every core and gets killed):
+
+```bash
+./scripts/build-native.sh         # one file at a time, writes jniLibs/
+./gradlew :app:assembleDebug
 ```
 
 JDK 17, Android SDK 35, NDK 27.0.12077973, CMake 3.22.1. Android Studio installs
 the NDK and CMake on first sync.
 
-Without `libs/llama.cpp` the project still builds and the app still runs: Models
-reports "Engine not built" and loading a model fails with that same sentence
-instead of crashing.
+Without `libs/llama.cpp` **and** without a prebuilt `jniLibs/arm64-v8a/liblocalmind_llama.so`,
+the project still builds and the app still runs: Models reports "Engine not
+built" and loading a model fails with that same sentence instead of crashing.
+That is a UI-only APK — it cannot run a model.
 
 ## First run
 

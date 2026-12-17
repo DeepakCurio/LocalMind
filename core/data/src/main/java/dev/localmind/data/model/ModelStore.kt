@@ -122,8 +122,14 @@ class ModelStore(private val context: Context) {
         StatFs(modelsDir.absolutePath).availableBytes
     }.getOrDefault(0L)
 
-    /** Free space the blueprint asks for before starting a download. */
-    fun requiredFreeBytes(entry: ModelEntry): Long = entry.sizeBytes + 1_500L * 1024 * 1024
+    /**
+     * Free space needed before starting: the file plus a working margin for the
+     * `.part` rename and the app's own writes. The margin used to be 1.5 GB,
+     * which refused a 1.3 GB model on a phone with 2 GB free — the OS is the
+     * real authority on what fits, so we ask for a realistic cushion instead.
+     */
+    fun requiredFreeBytes(entry: ModelEntry): Long =
+        entry.sizeBytes + 400L * 1024 * 1024
 
     fun hasSpaceFor(entry: ModelEntry): Boolean = freeSpaceBytes() >= requiredFreeBytes(entry)
 
@@ -197,8 +203,10 @@ class ModelStore(private val context: Context) {
         if (!hasSpaceFor(entry)) {
             emit(
                 DownloadState.Failed(
-                    "Not enough free space: need ${requiredFreeBytes(entry) / 1024 / 1024} MB, " +
-                        "have ${freeSpaceBytes() / 1024 / 1024} MB",
+                    "Not enough free space: ${entry.sizeBytes / 1024 / 1024} MB file + 400 MB " +
+                        "margin = ${requiredFreeBytes(entry) / 1024 / 1024} MB needed, " +
+                        "${freeSpaceBytes() / 1024 / 1024} MB free. Free some space or import the " +
+                        "model from storage instead.",
                 ),
             )
             return@flow
@@ -354,7 +362,11 @@ class ModelStore(private val context: Context) {
                         return@flow
                     }
                     is ModelManifest.Result.Valid -> {
-                        if (read.manifest.architecture != entry.architecture) {
+                        // An imported URL has no declared architecture; only a
+                        // catalog entry can be held to one.
+                        if (entry.architecture != "unknown" &&
+                            read.manifest.architecture != entry.architecture
+                        ) {
                             partial.delete()
                             emit(
                                 DownloadState.Failed(
