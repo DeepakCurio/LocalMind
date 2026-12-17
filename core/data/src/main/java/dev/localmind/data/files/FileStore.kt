@@ -30,6 +30,14 @@ data class ReadResult(
     val mimeType: String?,
 )
 
+data class WriteOutcome(
+    val verified: Boolean,
+    val usedRename: Boolean,
+    val bytesWritten: Int,
+    val note: String,
+    val relativePath: String,
+)
+
 /**
  * All file access goes through here, and all of it is inside the single folder
  * tree the user picked with ACTION_OPEN_DOCUMENT_TREE.
@@ -97,8 +105,14 @@ class FileStore(
         )
     }
 
-    /** Creates or overwrites a file. Parent folders are created as needed. */
-    suspend fun write(path: String, bytes: ByteArray): Unit = withContext(Dispatchers.IO) {
+    /**
+     * Creates or overwrites a file atomically where the provider allows it.
+     *
+     * @return what happened, including whether the result was verified by
+     *         re-reading it. Callers must treat `verified == false` as a warning
+     *         to show, not as success.
+     */
+    suspend fun write(path: String, bytes: ByteArray): WriteOutcome = withContext(Dispatchers.IO) {
         val segments = PathGuard.segments(path)
         if (segments.isEmpty()) throw java.io.IOException("A file name is required")
         var dir = root() ?: throw java.io.IOException("No folder has been approved yet")
@@ -114,18 +128,68 @@ class FileStore(
         }
 
         val name = segments.last()
-        val existing = dir.findFile(name)
-        val target = when {
-            existing == null -> dir.createFile(mimeFor(name), name)
-                ?: throw java.io.IOException("Could not create $name")
-            existing.isDirectory -> throw java.io.IOException("$name is a folder")
-            else -> existing
+        val outcome = AtomicFileWriter(context.contentResolver)
+            .write(dir, name, bytes, mimeFor(name))
+        WriteOutcome(
+            verified = outcome.verified,
+            usedRename = outcome.usedRename,
+            bytesWritten = outcome.bytesWritten,
+            note = outcome.note,
+            relativePath = PathGuard.relative(path),
+        )
+    }
+
+    /** SHA-256 of a file's current contents, used to detect a stale patch. */
+    suspend fun sha256(path: String): String? = withContext(Dispatchers.IO) {
+        val doc = resolve(path) ?: return@withContext null
+        runCatching {
+            context.contentResolver.openInputStream(doc.uri)?.use { input ->
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+                digest.digest().joinToString("") { "%02x".format(it) }
+            }
+        }.getOrNull()
+    }
+
+    /** Reads a line range, so a 4000-line file costs 80 lines of context. */
+    suspend fun readLines(path: String, startLine: Int, endLine: Int, maxBytes: Int = 400_000): ReadResult =
+        withContext(Dispatchers.IO) {
+            val full = read(path, maxBytes)
+            val lines = String(full.bytes, Charsets.UTF_8).lines()
+            val from = (startLine - 1).coerceIn(0, maxOf(lines.size - 1, 0))
+            val to = endLine.coerceIn(from + 1, maxOf(lines.size, from + 1))
+            val slice = lines.subList(from, minOf(to, lines.size))
+            val numbered = slice.mapIndexed { index, line -> "${from + index + 1}: $line" }
+            ReadResult(
+                bytes = numbered.joinToString("\n").toByteArray(Charsets.UTF_8),
+                truncated = to < lines.size || full.truncated,
+                name = full.name,
+                mimeType = full.mimeType,
+            )
         }
 
-        context.contentResolver.openOutputStream(target.uri, "wt")?.use { output ->
-            output.write(bytes)
-            output.flush()
-        } ?: throw java.io.IOException("Could not write $name")
+    /** Line count without holding the whole file as strings twice. */
+    suspend fun lineCount(path: String): Int = withContext(Dispatchers.IO) {
+        val doc = resolve(path) ?: return@withContext 0
+        var count = 0
+        runCatching {
+            context.contentResolver.openInputStream(doc.uri)?.use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    for (i in 0 until read) {
+                        if (buffer[i] == '\n'.code.toByte()) count++
+                    }
+                }
+            }
+        }
+        count
     }
 
     suspend fun delete(path: String): Unit = withContext(Dispatchers.IO) {

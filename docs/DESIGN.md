@@ -58,6 +58,20 @@ Only when something changed.
   a confirmation dialog.
 - One orchestrated reveal per screen load. Cards do not fade in one by one.
 
+## Navigation
+
+Six destinations, one bar: **Chat · Project · Changes · Browser · Jobs · Model**.
+Settings is a modal behind the header gear, not a seventh tab, so the bar stays
+readable at 360 dp with labels.
+
+## Task presentation
+
+A coding task is not a chat bubble. Every task shows its state in the header
+(`understanding`, `inspecting`, `planning`, `waiting for you`, `working`,
+`verifying`, `done`) with the round count, and every task ends with a
+verification line: what was executed, what was changed, or an explicit "nothing
+is verified".
+
 ## The six UX rules
 
 1. **State is always visible.** Model, speed, RAM, battery in the header. The
@@ -66,8 +80,8 @@ Only when something changed.
    the user wants the answer, not the process.
 3. **Tool calls are shown.** Which file was read, which site was opened, live.
    No black box.
-4. **Destructive actions pause.** Delete and share always confirm. Every write
-   offers 5 seconds of undo.
+4. **Destructive actions pause.** A patch stops for a tap. Delete and share
+   always confirm. Every write offers 5 seconds of undo.
 5. **Offline is the point.** Every screen carries the on-device signal.
 6. **Fail gracefully.** Low RAM suggests Lite mode. It does not crash and does
    not blame the user.

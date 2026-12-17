@@ -3,61 +3,39 @@ package dev.localmind.inference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 /**
  * llama.cpp implementation of [InferenceEngine].
  *
- * Threading: [load] and the native completion call both block, so they run on
- * [Dispatchers.IO]. Generation is one native call that streams pieces back
- * through a listener; cancelling the returned Flow calls `stop()` on the engine
- * and the native loop exits at the next token.
+ * Lifecycle and memory safety live in [ModelLifecycleManager]. This class adds
+ * the two things the engine itself does not know about: the chat template (read
+ * from the GGUF) and the streaming parser that separates reasoning, answer text
+ * and tool calls.
  */
 class LlamaEngine : InferenceEngine {
 
-    private var handle: Long = 0L
-    private val loaded = AtomicBoolean(false)
+    private val manager = ModelLifecycleManager()
 
-    @Volatile
-    private var plan: ThreadPinner.Plan = ThreadPinner.Plan(0L, 4, "not probed")
+    override val isLoaded: Boolean get() = manager.isLoaded
+    override val engineState: StateFlow<EngineState> get() = manager.state
 
-    override val isLoaded: Boolean get() = loaded.get() && handle != 0L
-
-    val threadPlan: ThreadPinner.Plan get() = plan
+    val threadPlan: ThreadPinner.Plan get() = ThreadPinner.plan()
+    val tokens: TokenCounter get() = manager.tokens
+    val modelInfo: String get() = manager.modelInfo()
 
     override suspend fun load(modelPath: String, ctx: Int, gpuLayers: Int) {
-        withContext(Dispatchers.IO) {
-            if (!NativeLlama.available) {
-                throw EngineUnavailableException(
-                    "The native engine is not in this build. Run scripts/fetch-llama-cpp.sh " +
-                        "and rebuild the app.",
-                )
-            }
-            free()
-            NativeLlama.backendInit()
-            plan = ThreadPinner.plan()
-            val newHandle = NativeLlama.loadModel(
-                path = modelPath,
-                nCtx = ctx,
-                nThreads = plan.threads,
-                gpuLayers = gpuLayers,
-                useMmap = true,
-                useMlock = false,
-                coreMask = plan.coreMask,
-            )
-            if (newHandle == 0L) {
-                throw IllegalStateException(
-                    "Could not load $modelPath. The file may be truncated — delete it and " +
-                        "download again.",
-                )
-            }
-            handle = newHandle
-            loaded.set(true)
+        val state = manager.load(modelPath, ctx, gpuLayers)
+        if (state.phase == EngineState.Phase.FAILED) {
+            throw IllegalStateException(state.error ?: "Could not load the model")
         }
+    }
+
+    override suspend fun unload() {
+        manager.unload()
     }
 
     override fun chat(
@@ -65,21 +43,32 @@ class LlamaEngine : InferenceEngine {
         tools: List<ToolSpec>,
         params: SamplingParams,
     ): Flow<Chunk> = callbackFlow {
-        val activeHandle = handle
-        if (activeHandle == 0L || !loaded.get()) {
+        val handle = manager.handle()
+        if (handle == 0L) {
             trySend(Chunk.Failure("No model is loaded."))
             close()
             return@callbackFlow
         }
+        if (!manager.beginGeneration()) {
+            trySend(Chunk.Failure("The model is busy unloading. Try again in a moment."))
+            close()
+            return@callbackFlow
+        }
 
-        val prompt = buildPrompt(activeHandle, messages, tools)
+        val prompt = try {
+            buildPrompt(handle, messages, tools)
+        } catch (t: Throwable) {
+            manager.endGeneration()
+            trySend(Chunk.Failure(t.message ?: "Could not build the prompt"))
+            close()
+            return@callbackFlow
+        }
+
         val parser = ChatStreamParser()
-        val stoppedByUser = AtomicBoolean(false)
-
         val job = launch(Dispatchers.IO) {
             try {
                 NativeLlama.completion(
-                    handle = activeHandle,
+                    handle = handle,
                     prompt = prompt,
                     maxTokens = params.maxTokens,
                     temperature = params.temperature,
@@ -94,67 +83,37 @@ class LlamaEngine : InferenceEngine {
                     },
                 )
                 for (chunk in parser.flush()) trySend(chunk)
-                trySend(Chunk.Done(stats(), stopped = stoppedByUser.get()))
+                trySend(Chunk.Done(stats(), stopped = false))
             } catch (t: Throwable) {
                 trySend(Chunk.Failure(t.message ?: "Engine error", t))
             } finally {
+                manager.endGeneration()
                 close()
             }
         }
 
         awaitClose {
-            stoppedByUser.set(true)
-            NativeLlama.stop(activeHandle)
+            manager.cancel()
             job.cancel()
         }
     }
 
-    override fun stop() {
-        val activeHandle = handle
-        if (activeHandle != 0L) NativeLlama.stop(activeHandle)
-    }
+    override fun stop() = manager.cancel()
 
-    override fun stats(): Stats {
-        val activeHandle = handle
-        if (activeHandle == 0L || !NativeLlama.available) return Stats()
-        val raw = NativeLlama.lastStats(activeHandle)
-        return Stats(
-            tokensPerSecond = raw.getOrElse(0) { 0.0 },
-            timeToFirstTokenMs = raw.getOrElse(1) { 0.0 },
-            tokens = raw.getOrElse(2) { 0.0 }.toInt(),
-            promptTokens = raw.getOrElse(3) { 0.0 }.toInt(),
-            peakRssKb = NativeLlama.peakRssKb(),
-        )
-    }
+    override fun stats(): Stats = manager.stats()
 
-    override fun free() {
-        val activeHandle = handle
-        handle = 0L
-        loaded.set(false)
-        if (activeHandle != 0L) {
-            runCatching { NativeLlama.freeModel(activeHandle) }
-        }
-    }
+    override fun countTokens(text: String): Int = manager.tokens.count(text)
 
-    override fun countTokens(text: String): Int {
-        val activeHandle = handle
-        if (activeHandle == 0L || !NativeLlama.available) return text.length / 4
-        return NativeLlama.countTokens(activeHandle, text)
-    }
+    override fun describe(): String = manager.describe()
 
-    override fun describe(): String {
-        val activeHandle = handle
-        if (activeHandle == 0L || !NativeLlama.available) return "engine not loaded"
-        return NativeLlama.describe(activeHandle)
-    }
+    fun shutdown() = manager.shutdown()
 
     /**
-     * Applies the GGUF's own chat template — never a hardcoded one. An ablated
-     * model's refusal direction was computed against its native template, so a
-     * hand-rolled ChatML string quietly moves it off that distribution.
+     * Applies the GGUF's own chat template — never a hardcoded one. The model was
+     * trained and, for tool use, evaluated against that exact template.
      */
     private fun buildPrompt(
-        activeHandle: Long,
+        handle: Long,
         messages: List<ChatMessage>,
         tools: List<ToolSpec>,
     ): String {
@@ -165,15 +124,16 @@ class LlamaEngine : InferenceEngine {
             val firstSystem = messages.indexOfFirst { it.role == ChatMessage.SYSTEM }
             if (firstSystem >= 0) {
                 messages.toMutableList().also {
-                    it[firstSystem] = it[firstSystem].copy(content = it[firstSystem].content + "\n\n" + block)
+                    it[firstSystem] = it[firstSystem].copy(
+                        content = it[firstSystem].content + "\n\n" + block,
+                    )
                 }
             } else {
                 listOf(ChatMessage(ChatMessage.SYSTEM, block)) + messages
             }
         }
-
         val roles = effective.map { it.role }.toTypedArray()
         val contents = effective.map { it.content }.toTypedArray()
-        return NativeLlama.applyTemplate(activeHandle, roles, contents, true)
+        return NativeLlama.applyTemplate(handle, roles, contents, true)
     }
 }

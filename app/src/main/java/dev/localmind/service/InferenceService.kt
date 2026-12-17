@@ -7,17 +7,18 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import dev.localmind.MainActivity
 
 /**
- * Keeps the process alive while a model is loaded.
+ * Keeps the process alive while a model is loaded or a job is running.
  *
- * Without this, Android kills the app a minute after the screen turns off and
- * a 3 GB model load is thrown away. The notification is the price of that, so
- * it says exactly what is happening rather than a generic "running".
+ * Declared as `specialUse` (compute), not `dataSync`: Android caps dataSync and
+ * the Play policy asks for the truthful type. The notification says what is
+ * actually happening rather than "running".
  */
 class InferenceService : Service() {
 
@@ -25,7 +26,12 @@ class InferenceService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Model ready on this phone"
-        startForeground(NOTIFICATION_ID, buildNotification(text))
+        val notification = buildNotification(text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
         return START_STICKY
     }
 
@@ -34,10 +40,10 @@ class InferenceService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Model status",
+                "Model and job status",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Shown while a model is loaded in memory"
+                description = "Shown while a model is loaded or a project job is running"
                 setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
@@ -62,21 +68,23 @@ class InferenceService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "localmind_model"
+        private const val CHANNEL_ID = "localmind_status"
         private const val NOTIFICATION_ID = 41
         private const val EXTRA_TEXT = "text"
 
         fun start(context: Context, text: String) {
             val intent = Intent(context, InferenceService::class.java).putExtra(EXTRA_TEXT, text)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, InferenceService::class.java))
+            runCatching { context.stopService(Intent(context, InferenceService::class.java)) }
         }
     }
 }

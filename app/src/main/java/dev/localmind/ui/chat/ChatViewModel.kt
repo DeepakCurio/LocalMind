@@ -5,13 +5,17 @@ import androidx.lifecycle.viewModelScope
 import dev.localmind.AppContainer
 import dev.localmind.agent.AgentConfig
 import dev.localmind.agent.AgentEvent
+import dev.localmind.agent.AgentState
 import dev.localmind.agent.Approver
 import dev.localmind.agent.ContextBlock
+import dev.localmind.agent.TaskPlanner
 import dev.localmind.agent.ToolCall
 import dev.localmind.data.db.MessageEntity
 import dev.localmind.inference.ChatMessage
 import dev.localmind.inference.Stats
 import dev.localmind.service.InferenceService
+import dev.localmind.tools.ErrorCode
+import dev.localmind.tools.Tier
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,33 +25,35 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-data class PendingConfirm(val call: ToolCall, val reason: String)
-data class PendingPreview(val call: ToolCall, val path: String, val preview: String)
+data class PendingConfirm(val call: ToolCall, val reason: String, val risk: Tier)
+data class PendingPreview(val proposalId: String, val path: String, val preview: String)
 
 data class ChatUiState(
     val rows: List<ChatRow> = emptyList(),
     val input: String = "",
     val streaming: Boolean = false,
+    val agentState: AgentState = AgentState.IDLE,
     val round: Int = 0,
     val totalRounds: Int = 0,
+    val taskKind: TaskPlanner.Kind? = null,
     val pendingConfirm: PendingConfirm? = null,
     val pendingPreview: PendingPreview? = null,
     val undoAvailable: Boolean = false,
     val error: String? = null,
-    val thinkingEnabled: Boolean = true,
     val modelLabel: String = "no model",
+    val modelPhase: String = "unloaded",
     val tokensPerSecond: Double = 0.0,
     val memoryFreeMb: Long = 0,
     val attachments: List<ContextBlock> = emptyList(),
-    val modelLoading: Boolean = false,
+    val verification: String? = null,
+    val verified: Boolean = false,
 )
 
 /**
- * Owns one conversation and the agent loop running inside it.
+ * Owns one conversation and the agent task running inside it.
  *
- * The view model is also the [Approver]: when the loop needs a yes or no it
- * suspends on a [CompletableDeferred] that a button completes. Nothing about
- * the decision is inferred from the model's text.
+ * It is also the [Approver]: the orchestrator suspends on a deferred until the
+ * user taps, and the answer is bound to the exact call that was shown.
  */
 class ChatViewModel(
     private val container: AppContainer,
@@ -64,27 +70,27 @@ class ChatViewModel(
 
     init {
         viewModelScope.launch {
-            container.settings.settings.collect { settings ->
-                _state.update { it.copy(thinkingEnabled = settings.thinkingEnabled) }
-                maybeLoadModel()
-            }
+            container.settings.settings.collect { maybeLoadModel() }
         }
         viewModelScope.launch {
-            container.attachments.collect { blocks ->
-                _state.update { it.copy(attachments = blocks) }
-            }
+            container.attachments.collect { blocks -> _state.update { it.copy(attachments = blocks) } }
         }
-        viewModelScope.launch { refreshDeviceState() }
+        viewModelScope.launch { pollDevice() }
     }
 
-    private suspend fun refreshDeviceState() {
+    private suspend fun pollDevice() {
         while (true) {
             val memory = container.probe.memory()
-            val label = if (container.engine.isLoaded) container.engine.describe() else "no model"
+            val engineState = container.engine.engineState.value
             _state.update {
                 it.copy(
                     memoryFreeMb = memory.availableMb,
-                    modelLabel = shortModelLabel(label),
+                    modelLabel = if (container.engine.isLoaded) {
+                        engineState.description.substringBefore('|').trim().ifEmpty { "model loaded" }
+                    } else {
+                        "no model"
+                    },
+                    modelPhase = engineState.phase.name.lowercase(),
                     tokensPerSecond = container.engine.stats().tokensPerSecond,
                 )
             }
@@ -92,12 +98,6 @@ class ChatViewModel(
         }
     }
 
-    private fun shortModelLabel(description: String): String {
-        if (!container.engine.isLoaded) return "no model"
-        return description.substringBefore('|').trim().ifEmpty { "model loaded" }
-    }
-
-    /** Loads the model the user picked, once, when it is not already in memory. */
     fun maybeLoadModel() {
         viewModelScope.launch {
             val settings = container.settings.current()
@@ -105,29 +105,17 @@ class ChatViewModel(
             if (container.engine.isLoaded) return@launch
             if (!container.models.exists(file)) return@launch
 
-            _state.update { it.copy(modelLoading = true) }
-            val ctx = if (settings.liteMode) 2048 else settings.contextSize
             runCatching {
-                container.engine.load(container.models.file(file).absolutePath, ctx, settings.gpuLayers)
+                container.engine.load(container.models.file(file).absolutePath, settings.contextSize, settings.gpuLayers)
             }.onSuccess {
-                InferenceService.start(
-                    appContext,
-                    "${file.substringBefore('.')} loaded, ${container.probe.memory().availableMb} MB free",
-                )
+                InferenceService.start(appContext, "$file loaded, ${container.probe.memory().availableMb} MB free")
             }.onFailure { error ->
                 _state.update { it.copy(error = error.message ?: "Could not load the model") }
             }
-            _state.update { it.copy(modelLoading = false) }
         }
     }
 
     fun onInputChange(text: String) = _state.update { it.copy(input = text) }
-
-    fun toggleThinking() {
-        val next = !_state.value.thinkingEnabled
-        _state.update { it.copy(thinkingEnabled = next) }
-        viewModelScope.launch { container.settings.setThinking(next) }
-    }
 
     fun dismissError() = _state.update { it.copy(error = null) }
 
@@ -138,18 +126,19 @@ class ChatViewModel(
         job = viewModelScope.launch {
             val settings = container.settings.current()
             val history = historyForModel()
-
             val userId = nextId++
             val assistantId = nextId++
+
             _state.update {
                 it.copy(
                     input = "",
                     streaming = true,
                     error = null,
                     round = 0,
-                    totalRounds = settings.maxRounds,
-                    rows = it.rows + ChatRow.User(userId, prompt) +
-                        ChatRow.Assistant(assistantId, streaming = true),
+                    totalRounds = 0,
+                    verification = null,
+                    verified = false,
+                    rows = it.rows + ChatRow.User(userId, prompt) + ChatRow.Assistant(assistantId, streaming = true),
                 )
             }
 
@@ -166,7 +155,7 @@ class ChatViewModel(
 
             val blocks = container.attachments.value
             container.clearAttachments()
-            val memory = runCatching { container.memory.recent(12).map { it.key to it.value } }
+            val memory = runCatching { container.memory.recent(10).map { it.key to it.value } }
                 .getOrDefault(emptyList())
 
             val config = AgentConfig(
@@ -175,23 +164,23 @@ class ChatViewModel(
                 blocks = blocks,
                 memory = memory,
                 thinkingEnabled = settings.thinkingEnabled,
-                toolsEnabled = true,
+                contextBudget = settings.contextSize,
             )
 
-            container.agentLoop.stream(prompt, config, this@ChatViewModel).collect { event ->
+            container.orchestrator.stream(prompt, config, this@ChatViewModel).collect { event ->
                 handle(event, assistantId)
             }
-
             _state.update { it.copy(streaming = false) }
         }
     }
 
     fun stop() {
         container.engine.stop()
-        job?.let { if (it.isActive) it.cancel() }
+        job?.cancel()
         _state.update {
             it.copy(
                 streaming = false,
+                agentState = AgentState.CANCELLED,
                 rows = it.rows.map { row ->
                     if (row is ChatRow.Assistant && row.streaming) row.copy(streaming = false) else row
                 },
@@ -212,42 +201,36 @@ class ChatViewModel(
     fun undoLastWrite() {
         val entry = container.undo.pop() ?: return
         viewModelScope.launch {
+            val previous = entry.previous
             runCatching {
-                if (entry.previous == null) {
-                    container.files.delete(entry.path)
-                } else {
-                    container.files.write(entry.path, entry.previous)
-                }
-            }.onFailure { error ->
-                _state.update { it.copy(error = "Undo failed: ${error.message}") }
-            }
+                if (previous == null) container.files.delete(entry.path)
+                else container.files.write(entry.path, previous)
+            }.onFailure { _state.update { s -> s.copy(error = "Undo failed: ${it.message}") } }
             _state.update { it.copy(undoAvailable = container.undo.last() != null) }
         }
     }
 
-    // --- event handling -----------------------------------------------------
-
     private fun handle(event: AgentEvent, assistantId: Long) {
         when (event) {
+            is AgentEvent.StateChanged -> _state.update { it.copy(agentState = event.state) }
+
+            is AgentEvent.PlanReady -> _state.update {
+                it.copy(taskKind = event.plan.kind, totalRounds = event.plan.maxRounds)
+            }
+
             is AgentEvent.RoundStarted -> _state.update {
                 it.copy(round = event.index, totalRounds = event.total)
             }
 
-            is AgentEvent.Token -> updateAssistant(assistantId) { row ->
-                row.copy(text = row.text + event.text)
+            is AgentEvent.Token -> updateAssistant(assistantId) { it.copy(text = it.text + event.text) }
+
+            is AgentEvent.Reasoning -> updateAssistant(assistantId) {
+                it.copy(reasoning = it.reasoning + event.text)
             }
 
-            is AgentEvent.Reasoning -> updateAssistant(assistantId) { row ->
-                row.copy(reasoning = row.reasoning + event.text)
-            }
-
-            is AgentEvent.ToolRequested -> updateAssistant(assistantId) { row ->
-                row.copy(
-                    tools = row.tools + ToolRow(
-                        name = event.name,
-                        args = event.args,
-                        status = ToolStatus.RUNNING,
-                    ),
+            is AgentEvent.ToolRequested -> updateAssistant(assistantId) {
+                it.copy(
+                    tools = it.tools + ToolRow(event.name, event.args, ToolStatus.RUNNING),
                 )
             }
 
@@ -258,7 +241,7 @@ class ChatViewModel(
                             status = if (event.ok) ToolStatus.OK else ToolStatus.FAILED,
                             summary = event.summary,
                             durationMs = event.durationMs,
-                            undoable = event.undoable,
+                            code = event.code,
                         )
                     } else {
                         tool
@@ -267,54 +250,48 @@ class ChatViewModel(
             }
 
             is AgentEvent.ConfirmRequested -> _state.update {
-                it.copy(pendingConfirm = PendingConfirm(event.call, event.reason))
+                it.copy(pendingConfirm = PendingConfirm(event.call, event.reason, event.risk))
             }
 
             is AgentEvent.PreviewRequested -> _state.update {
-                it.copy(
-                    pendingPreview = PendingPreview(event.call, event.path, event.preview),
-                )
+                it.copy(pendingPreview = PendingPreview(event.proposalId, event.path, event.preview))
             }
 
             is AgentEvent.Retrying -> {
-                updateAssistant(assistantId) { row ->
-                    row.copy(text = "", reasoning = "", tools = emptyList())
-                }
+                updateAssistant(assistantId) { it.copy(text = "", reasoning = "", tools = emptyList()) }
                 _state.update { it.copy(rows = it.rows + ChatRow.Notice(nextId++, event.reason)) }
             }
 
             is AgentEvent.Answer -> {
-                updateAssistant(assistantId) { row ->
-                    row.copy(text = event.text, streaming = false, stats = event.stats)
-                }
+                updateAssistant(assistantId) { it.copy(text = event.text, streaming = false, stats = event.stats) }
                 _state.update {
                     it.copy(
                         streaming = false,
                         undoAvailable = container.undo.last() != null,
                         tokensPerSecond = event.stats.tokensPerSecond,
+                        verification = event.verification,
+                        verified = event.verified,
                     )
                 }
-                persistAssistant(assistantId, event.text, event.stats)
+                persistAssistant(event.text, event.stats)
             }
 
             is AgentEvent.Failure -> {
-                updateAssistant(assistantId) { row -> row.copy(streaming = false) }
-                _state.update { it.copy(streaming = false, error = event.message) }
+                updateAssistant(assistantId) { it.copy(streaming = false) }
+                _state.update { it.copy(streaming = false, error = event.message, agentState = event.state) }
             }
+
+            is AgentEvent.Finished -> _state.update { it.copy(agentState = event.outcome.state) }
         }
     }
 
     private fun updateAssistant(id: Long, transform: (ChatRow.Assistant) -> ChatRow.Assistant) {
         _state.update { current ->
-            current.copy(
-                rows = current.rows.map { row ->
-                    if (row is ChatRow.Assistant && row.id == id) transform(row) else row
-                },
-            )
+            current.copy(rows = current.rows.map { if (it is ChatRow.Assistant && it.id == id) transform(it) else it })
         }
     }
 
-    private fun persistAssistant(id: Long, text: String, stats: Stats) {
+    private fun persistAssistant(text: String, stats: Stats) {
         if (text.isBlank()) return
         viewModelScope.launch {
             runCatching {
@@ -331,32 +308,27 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun historyForModel(): List<ChatMessage> =
-        runCatching {
-            container.messages.list(CONVERSATION_ID)
-                .filter { it.toolName == null }
-                .takeLast(12)
-                .map { ChatMessage(it.role, it.content) }
-        }.getOrDefault(emptyList())
+    private suspend fun historyForModel(): List<ChatMessage> = runCatching {
+        container.messages.list(CONVERSATION_ID).takeLast(10).map { ChatMessage(it.role, it.content) }
+    }.getOrDefault(emptyList())
 
     // --- Approver -----------------------------------------------------------
 
-    override suspend fun confirm(call: ToolCall, reason: String): Boolean {
+    override suspend fun confirm(call: ToolCall, reason: String, risk: Tier): Boolean {
         val gate = CompletableDeferred<Boolean>()
         confirmGate = gate
-        _state.update { it.copy(pendingConfirm = PendingConfirm(call, reason)) }
-        val answer = withTimeoutOrNull(60_000) { gate.await() } ?: false
+        _state.update { it.copy(pendingConfirm = PendingConfirm(call, reason, risk)) }
+        val answer = withTimeoutOrNull(90_000) { gate.await() } ?: false
         _state.update { it.copy(pendingConfirm = null) }
         confirmGate = null
         return answer
     }
 
-    override suspend fun approvePreview(call: ToolCall, preview: String): Boolean {
+    override suspend fun approvePatch(proposalId: String, path: String, preview: String): Boolean {
         val gate = CompletableDeferred<Boolean>()
         previewGate = gate
-        val path = (call.argumentsJson.substringAfter("\"path\"", "").substringAfter(':').trim().trim('"', ',', '}'))
-        _state.update { it.copy(pendingPreview = PendingPreview(call, path, preview)) }
-        val answer = withTimeoutOrNull(120_000) { gate.await() } ?: false
+        _state.update { it.copy(pendingPreview = PendingPreview(proposalId, path, preview)) }
+        val answer = withTimeoutOrNull(180_000) { gate.await() } ?: false
         _state.update { it.copy(pendingPreview = null) }
         previewGate = null
         return answer

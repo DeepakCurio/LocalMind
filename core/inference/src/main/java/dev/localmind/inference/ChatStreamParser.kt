@@ -28,6 +28,26 @@ class ChatStreamParser {
         loop@ while (true) {
             when (mode) {
                 Mode.TEXT -> {
+                    // Some templates emit " <think>". The space belongs to the
+                    // tag: emitting it as answer text would split the tag and
+                    // leave "<think" unmatched.
+                    if (buffer.length > 1 && buffer[0] == ' ' &&
+                        (buffer.substring(1).startsWith(OPEN_THINK) ||
+                            buffer.substring(1).startsWith(OPEN_TOOL))
+                    ) {
+                        buffer.delete(0, 1)
+                    }
+                    if (buffer.startsWith(OPEN_THINK)) {
+                        buffer.delete(0, OPEN_THINK.length)
+                        mode = Mode.THINKING
+                        continue@loop
+                    }
+                    if (buffer.startsWith(OPEN_TOOL)) {
+                        buffer.delete(0, OPEN_TOOL.length)
+                        mode = Mode.TOOL
+                        continue@loop
+                    }
+
                     val lt = buffer.indexOf('<')
                     if (lt < 0) {
                         if (buffer.isNotEmpty()) {
@@ -40,23 +60,13 @@ class ChatStreamParser {
                         out += Chunk.Token(buffer.substring(0, lt))
                         buffer.delete(0, lt)
                     }
-                    // Buffer now starts with '<'. Is it a tag we know?
-                    when {
-                        buffer.startsWith(OPEN_THINK) -> {
-                            buffer.delete(0, OPEN_THINK.length)
-                            mode = Mode.THINKING
-                        }
-                        buffer.startsWith(OPEN_TOOL) -> {
-                            buffer.delete(0, OPEN_TOOL.length)
-                            mode = Mode.TOOL
-                        }
-                        couldBecomeTag(buffer) -> break@loop // wait for more bytes
-                        else -> {
-                            // A literal '<' in the answer text.
-                            out += Chunk.Token("<")
-                            buffer.delete(0, 1)
-                        }
+                    // Buffer now starts with '<' but is not a complete tag.
+                    if (couldBecomeTag(buffer)) {
+                        break@loop // wait for more bytes
                     }
+                    // A literal '<' in the answer text.
+                    out += Chunk.Token("<")
+                    buffer.delete(0, 1)
                 }
 
                 Mode.THINKING -> {
@@ -140,7 +150,7 @@ class ChatStreamParser {
     }
 
     private companion object {
-        const val OPEN_THINK = " thinking"
+        const val OPEN_THINK = "<think>"
         const val CLOSE_THINK = "</think>"
         const val OPEN_TOOL = "<tool_call>"
         const val CLOSE_TOOL = "</tool_call>"

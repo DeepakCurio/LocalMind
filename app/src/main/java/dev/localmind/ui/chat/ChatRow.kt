@@ -1,6 +1,7 @@
 package dev.localmind.ui.chat
 
 import dev.localmind.inference.Stats
+import dev.localmind.tools.ErrorCode
 
 sealed interface ChatRow {
     val id: Long
@@ -25,7 +26,7 @@ data class ToolRow(
     val status: ToolStatus,
     val summary: String = "",
     val durationMs: Long = 0,
-    val undoable: Boolean = false,
+    val code: ErrorCode = ErrorCode.NONE,
 )
 
 enum class ToolStatus { RUNNING, OK, FAILED, WAITING }

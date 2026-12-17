@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,12 +44,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.localmind.agent.AgentState
+import dev.localmind.tools.ErrorCode
 import dev.localmind.ui.common.Divider
 import dev.localmind.ui.common.LMCard
-import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.PrimaryButton
+import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.StatePill
 import dev.localmind.ui.theme.LM
+import java.util.Locale
 
 @Composable
 fun ChatScreen(
@@ -56,7 +60,6 @@ fun ChatScreen(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onToggleThinking: () -> Unit,
     onConfirm: (Boolean) -> Unit,
     onPreview: (Boolean) -> Unit,
     onUndo: () -> Unit,
@@ -79,32 +82,27 @@ fun ChatScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp,
-            ),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (state.rows.isEmpty()) {
-                item { WelcomeBlock() }
-            }
+            if (state.rows.isEmpty()) item { WelcomeBlock() }
             items(state.rows, key = { it.id }) { row ->
                 when (row) {
                     is ChatRow.User -> UserBubble(row.text)
                     is ChatRow.Assistant -> AssistantBlock(row)
-                    is ChatRow.Notice -> Text(
-                        row.text,
-                        style = LM.type.caption,
-                        color = LM.colors.text3,
-                    )
+                    is ChatRow.Notice -> Text(row.text, style = LM.type.caption, color = LM.colors.text3)
                 }
+            }
+            state.verification?.let { text ->
+                item { VerificationRow(text, state.verified) }
             }
         }
 
         state.pendingConfirm?.let { pending ->
             ApprovalCard(
                 title = pending.reason,
-                detail = "${pending.call.name}  ${pending.call.argumentsJson.take(160)}",
-                confirmLabel = "Do it",
+                detail = "${pending.call.name}  ${pending.call.argumentsJson.take(200)}",
+                confirmLabel = if (pending.risk.name.startsWith("HIGH")) "I understand, do it" else "Do it",
                 onConfirm = { onConfirm(true) },
                 onDecline = { onConfirm(false) },
             )
@@ -112,8 +110,8 @@ fun ChatScreen(
 
         state.pendingPreview?.let { pending ->
             ApprovalCard(
-                title = "Review the change to ${pending.path.ifBlank { "file" }}",
-                detail = pending.preview.take(1200),
+                title = "Review the patch to ${pending.path.ifBlank { "file" }}",
+                detail = pending.preview.take(1600),
                 confirmLabel = "Apply patch",
                 onConfirm = { onPreview(true) },
                 onDecline = { onPreview(false) },
@@ -123,7 +121,7 @@ fun ChatScreen(
 
         state.error?.let { message ->
             Text(
-                text = message,
+                message,
                 style = LM.type.caption,
                 color = LM.colors.danger,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
@@ -151,13 +149,7 @@ fun ChatScreen(
             }
         }
 
-        Composer(
-            state = state,
-            onInputChange = onInputChange,
-            onSend = onSend,
-            onStop = onStop,
-            onToggleThinking = onToggleThinking,
-        )
+        Composer(state, onInputChange, onSend, onStop)
     }
 }
 
@@ -172,10 +164,10 @@ private fun ChatHeader(state: ChatUiState, onOpenSettings: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("LocalMind", style = LM.type.title, color = LM.colors.text)
             Text(
-                text = if (state.streaming) {
-                    "step ${state.round} of ${state.totalRounds}"
-                } else {
-                    "${state.modelLabel} · ${state.memoryFreeMb} MB free"
+                text = when {
+                    state.streaming -> "${state.agentState.label()} · step ${state.round} of ${state.totalRounds}"
+                    state.modelPhase == "unloaded" -> "no model loaded · ${state.memoryFreeMb} MB free"
+                    else -> "${state.modelLabel} · ${state.memoryFreeMb} MB free"
                 },
                 style = LM.type.caption,
                 color = LM.colors.text3,
@@ -183,14 +175,18 @@ private fun ChatHeader(state: ChatUiState, onOpenSettings: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-
         StatePill(
             text = if (state.streaming) {
-                String.format("%.1f tok/s", state.tokensPerSecond)
+                String.format(Locale.ENGLISH, "%.1f tok/s", state.tokensPerSecond)
             } else {
                 "on-device"
             },
-            tone = if (state.streaming) LM.colors.waiting else LM.colors.signal,
+            tone = when (state.agentState) {
+                AgentState.TOOL_ERROR, AgentState.MODEL_ERROR, AgentState.BLOCKED_BY_PERMISSION ->
+                    LM.colors.danger
+                AgentState.AWAIT_APPROVAL -> LM.colors.waiting
+                else -> if (state.streaming) LM.colors.waiting else LM.colors.signal
+            },
         )
         Spacer(Modifier.width(6.dp))
         Box(
@@ -210,26 +206,45 @@ private fun ChatHeader(state: ChatUiState, onOpenSettings: () -> Unit) {
     }
 }
 
+private fun AgentState.label(): String = when (this) {
+    AgentState.IDLE -> "idle"
+    AgentState.UNDERSTAND -> "understanding"
+    AgentState.INSPECT -> "inspecting"
+    AgentState.PLAN -> "planning"
+    AgentState.AWAIT_APPROVAL -> "waiting for you"
+    AgentState.EXECUTE -> "working"
+    AgentState.VERIFY -> "verifying"
+    AgentState.COMPLETE -> "done"
+    AgentState.NEEDS_CLARIFICATION -> "needs a detail"
+    AgentState.BLOCKED_BY_PERMISSION -> "blocked"
+    AgentState.TOOL_ERROR -> "tool error"
+    AgentState.MODEL_ERROR -> "model error"
+    AgentState.CANCELLED -> "cancelled"
+    AgentState.BUDGET_EXCEEDED -> "budget reached"
+    AgentState.ROLLBACK_REQUIRED -> "rolled back"
+}
+
 @Composable
 private fun WelcomeBlock() {
-    Column(Modifier.padding(top = 30.dp)) {
-        Text("Apna AI, phone ke andar.", style = LM.type.title, color = LM.colors.text)
+    Column(Modifier.padding(top = 24.dp)) {
+        Text("Coding agent, phone ke andar.", style = LM.type.title, color = LM.colors.text)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Nothing leaves this device. Files, pages and code stay here — " +
-                "ask for a summary, a search, or a change to a file.",
+            "Pick a project folder, then ask. It reads the real files, shows you a diff, " +
+                "and only says a test passed when a test actually ran.",
             style = LM.type.body,
             color = LM.colors.text2,
         )
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(20.dp))
         LMCard {
             Column {
                 Text("Try", style = LM.type.caption, color = LM.colors.text3)
                 Spacer(Modifier.height(8.dp))
                 listOf(
-                    "Downloads mein jo PDF hain, GST wala dhundo",
-                    "Q3 notes padho aur teen line ka summary banao",
-                    "Is folder ki files list karo",
+                    "Is folder ka project type aur entry point batao",
+                    "HomeViewModel mein null crash kahan se aata hai?",
+                    "Ye function samjhao aur ek test likho",
+                    "Working tree mein kya change hua hai?",
                 ).forEach { line ->
                     Text("·  $line", style = LM.type.body, color = LM.colors.text2)
                     Spacer(Modifier.height(6.dp))
@@ -257,14 +272,10 @@ private fun UserBubble(text: String) {
 @Composable
 private fun AssistantBlock(row: ChatRow.Assistant) {
     Column(Modifier.fillMaxWidth()) {
-        if (row.reasoning.isNotBlank()) {
-            ReasoningBlock(row.reasoning, row.streaming && row.text.isBlank())
-        }
-        if (row.tools.isNotEmpty()) {
-            for (tool in row.tools) {
-                ToolCardRow(tool)
-                Spacer(Modifier.height(6.dp))
-            }
+        if (row.reasoning.isNotBlank()) ReasoningBlock(row.reasoning, row.streaming && row.text.isBlank())
+        for (tool in row.tools) {
+            ToolCardRow(tool)
+            Spacer(Modifier.height(6.dp))
         }
         if (row.text.isNotBlank()) {
             Text(row.text, style = LM.type.body, color = LM.colors.text)
@@ -276,6 +287,7 @@ private fun AssistantBlock(row: ChatRow.Assistant) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     String.format(
+                        Locale.ENGLISH,
                         "%d tokens · %.1f tok/s · first token %.0f ms",
                         stats.tokens, stats.tokensPerSecond, stats.timeToFirstTokenMs,
                     ),
@@ -287,11 +299,34 @@ private fun AssistantBlock(row: ChatRow.Assistant) {
     }
 }
 
-/** Reasoning is collapsed by default: the user wants the answer, not the process. */
+@Composable
+private fun VerificationRow(text: String, verified: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (verified) LM.colors.signalSoft else LM.colors.surface2)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(if (verified) LM.colors.signal else LM.colors.waiting),
+        )
+        Spacer(Modifier.width(9.dp))
+        Text(
+            text,
+            style = LM.type.caption,
+            color = if (verified) LM.colors.text else LM.colors.text2,
+        )
+    }
+}
+
 @Composable
 private fun ReasoningBlock(reasoning: String, open: Boolean) {
     var expanded by remember { mutableStateOf(false) }
-
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -330,10 +365,9 @@ private fun ReasoningBlock(reasoning: String, open: Boolean) {
 @Composable
 private fun ToolCardRow(tool: ToolRow) {
     val tone = when (tool.status) {
-        ToolStatus.RUNNING -> LM.colors.waiting
+        ToolStatus.RUNNING, ToolStatus.WAITING -> LM.colors.waiting
         ToolStatus.OK -> LM.colors.signal
         ToolStatus.FAILED -> LM.colors.danger
-        ToolStatus.WAITING -> LM.colors.waiting
     }
     Row(
         modifier = Modifier
@@ -347,7 +381,16 @@ private fun ToolCardRow(tool: ToolRow) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(tone))
         Spacer(Modifier.width(9.dp))
         Column(Modifier.weight(1f)) {
-            Text(tool.name, style = LM.type.mono, color = LM.colors.text)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tool.name, style = LM.type.mono, color = LM.colors.text)
+                if (tool.code == ErrorCode.BLOCKED) {
+                    Text(
+                        "  blocked",
+                        style = LM.type.caption,
+                        color = LM.colors.danger,
+                    )
+                }
+            }
             if (tool.summary.isNotBlank()) {
                 Text(
                     tool.summary,
@@ -381,7 +424,7 @@ private fun ApprovalCard(
                 detail,
                 style = if (monospace) LM.type.mono else LM.type.body,
                 color = LM.colors.text2,
-                maxLines = 14,
+                maxLines = 16,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(12.dp))
@@ -399,7 +442,6 @@ private fun Composer(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onToggleThinking: () -> Unit,
 ) {
     Column(
         Modifier
@@ -417,24 +459,6 @@ private fun Composer(
             )
             Spacer(Modifier.height(6.dp))
         }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (state.thinkingEnabled) "Thinking on" else "Thinking off",
-                style = LM.type.caption,
-                color = if (state.thinkingEnabled) LM.colors.signal else LM.colors.text3,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .border(
-                        1.dp,
-                        if (state.thinkingEnabled) LM.colors.signal else LM.colors.line2,
-                        CircleShape,
-                    )
-                    .clickable { onToggleThinking() }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            )
-        }
-        Spacer(Modifier.height(8.dp))
 
         Row(
             modifier = Modifier
@@ -465,23 +489,19 @@ private fun Composer(
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(
-                        if (state.streaming) LM.colors.danger
-                        else if (state.input.isNotBlank()) LM.colors.signal
-                        else LM.colors.surface2,
+                        when {
+                            state.streaming -> LM.colors.danger
+                            state.input.isNotBlank() -> LM.colors.signal
+                            else -> LM.colors.surface2
+                        },
                     )
-                    .clickable {
-                        if (state.streaming) onStop() else onSend()
-                    },
+                    .clickable { if (state.streaming) onStop() else onSend() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     if (state.streaming) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
                     contentDescription = if (state.streaming) "Stop" else "Send",
-                    tint = if (state.streaming || state.input.isNotBlank()) {
-                        LM.colors.canvas
-                    } else {
-                        LM.colors.text3
-                    },
+                    tint = if (state.streaming || state.input.isNotBlank()) LM.colors.canvas else LM.colors.text3,
                     modifier = Modifier.size(18.dp),
                 )
             }

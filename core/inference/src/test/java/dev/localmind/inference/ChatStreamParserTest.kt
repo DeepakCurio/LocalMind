@@ -16,7 +16,7 @@ class ChatStreamParserTest {
     @Test
     fun `reasoning is separated from the answer`() {
         val parser = ChatStreamParser()
-        val chunks = parser.feed(" thinkingthe user wants a list</think>Here it is") + parser.flush()
+        val chunks = parser.feed(" <think>the user wants a list</think>Here it is") + parser.flush()
         val reasoning = chunks.filterIsInstance<Chunk.Reasoning>().joinToString("") { it.text }
         val text = chunks.filterIsInstance<Chunk.Token>().joinToString("") { it.text }
         assertEquals("the user wants a list", reasoning)
@@ -27,8 +27,8 @@ class ChatStreamParserTest {
     fun `a tag split across tokens is held back, not printed`() {
         val parser = ChatStreamParser()
         val chunks = mutableListOf<Chunk>()
-        // "</think>" arrives one character at a time, as a real tokenizer would send it.
-        for (piece in listOf("thinking", "<", "/", "think", ">", "answer")) {
+        // The tags arrive in pieces, as a real tokenizer sends them.
+        for (piece in listOf("<", "think", ">", "reasoning", "<", "/", "think", ">", "answer")) {
             chunks += parser.feed(piece)
         }
         chunks += parser.flush()

@@ -5,17 +5,20 @@ import kotlinx.coroutines.flow.Flow
 /**
  * The one seam between the app and whatever runs the model.
  *
- * Everything above this interface — the agent loop, the tools, the whole UI —
- * is written against these five calls. Swapping llama.cpp for an NPU backend
- * later means writing one more implementation of this file, nothing else.
+ * Everything above this interface — orchestrator, tools, UI — is written against
+ * it, so swapping llama.cpp for another backend means one more implementation.
+ *
+ * Vision is deliberately absent: this release does not accept images, and the UI
+ * says so instead of pretending. See docs/ARCHITECTURE.md.
  */
 interface InferenceEngine {
 
     val isLoaded: Boolean
 
-    /** Loads a GGUF file. Throws [EngineUnavailableException] if the native
-     *  library was not built into this APK. */
-    suspend fun load(modelPath: String, ctx: Int = 4096, gpuLayers: Int = 99)
+    /** Model load/generate/unload state, for the header and the Models screen. */
+    val engineState: kotlinx.coroutines.flow.StateFlow<EngineState>
+
+    suspend fun load(modelPath: String, ctx: Int = 2048, gpuLayers: Int = 0)
 
     fun chat(
         messages: List<ChatMessage>,
@@ -23,33 +26,45 @@ interface InferenceEngine {
         params: SamplingParams = SamplingParams(),
     ): Flow<Chunk>
 
+    /** Requests cancellation. Safe to call when nothing is generating. */
     fun stop()
+
+    /** Cancels any generation, then frees the model. Waits for the native side. */
+    suspend fun unload()
 
     fun stats(): Stats
 
-    fun free()
-
-    /** Token count for a string under the loaded model's tokenizer. Used by the
-     *  context assembler to decide how much history and file text will fit. */
+    /** Real tokenizer count when a model is loaded, else a conservative estimate. */
     fun countTokens(text: String): Int
 
-    /** Human-readable description of the loaded engine, e.g. quant and threads. */
     fun describe(): String
 }
 
 class EngineUnavailableException(message: String) : IllegalStateException(message)
+
+/** Lifecycle of the single loaded model. One model at a time, by design. */
+data class EngineState(
+    val phase: Phase = Phase.UNLOADED,
+    val modelPath: String? = null,
+    val description: String = "",
+    val contextSize: Int = 0,
+    val loadDurationMs: Long = 0,
+    val error: String? = null,
+) {
+    enum class Phase { UNLOADED, LOADING, READY, GENERATING, UNLOADING, FAILED }
+
+    val isBusy: Boolean get() = phase == Phase.LOADING || phase == Phase.UNLOADING
+    val canGenerate: Boolean get() = phase == Phase.READY || phase == Phase.GENERATING
+}
 
 data class ChatMessage(val role: String, val content: String) {
     companion object {
         const val SYSTEM = "system"
         const val USER = "user"
         const val ASSISTANT = "assistant"
-        const val TOOL = "tool"
     }
 }
 
-/** A tool as the model sees it: a name, a one-line description, and a JSON
- *  schema for its arguments. */
 data class ToolSpec(val name: String, val description: String, val schemaJson: String)
 
 data class SamplingParams(
@@ -74,20 +89,13 @@ data class Stats(
     val promptTokens: Int = 0,
     val peakRssKb: Long = 0,
 ) {
-    val peakRssGb: Double get() = peakRssKb / 1024.0 / 1024.0
+    val peakRssMb: Long get() = peakRssKb / 1024
 }
 
 sealed interface Chunk {
-    /** Visible answer text. */
     data class Token(val text: String) : Chunk
-
-    /** Reasoning inside the model's thinking block. Collapsed by default in UI. */
     data class Reasoning(val text: String) : Chunk
-
-    /** A completed `<tool_call>` block, already parsed. */
     data class ToolCall(val name: String, val argumentsJson: String) : Chunk
-
     data class Done(val stats: Stats, val stopped: Boolean = false) : Chunk
-
     data class Failure(val message: String, val cause: Throwable? = null) : Chunk
 }

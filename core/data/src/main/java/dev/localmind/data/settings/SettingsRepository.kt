@@ -15,32 +15,46 @@ import kotlinx.coroutines.flow.map
 
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore("localmind_settings")
 
-/** Everything the user can change, in one immutable object. */
+/**
+ * User-visible policy. Defaults follow the blueprint's §17 table: network off,
+ * auto-write off, patch approval on, 2K context, CPU-first, checksums required,
+ * cloud backup off, telemetry local only.
+ */
 data class AppSettings(
     val activeModelFile: String? = null,
-    val contextSize: Int = 4096,
-    val gpuLayers: Int = 99,
+    val contextSize: Int = DEFAULT_CONTEXT,
+    val gpuLayers: Int = 0,
     val temperature: Float = 0.7f,
-    val thinkingEnabled: Boolean = true,
-    /** fs.write runs without asking. Off by default: the blueprint's rule is
-     *  "auto + undo", and undo only exists if we keep the old bytes. */
+    val thinkingEnabled: Boolean = false,
+
+    /** Off by default. When on, writes are still limited by [AutoWritePolicy]. */
     val allowAutoWrite: Boolean = false,
     val confirmDelete: Boolean = true,
     val confirmShare: Boolean = true,
-    /** Off means the web tools refuse to run at all. */
+    val requirePatchApproval: Boolean = true,
+
+    /** Web research. Off until the user turns it on; the UI shows the state. */
     val allowNetwork: Boolean = false,
-    val liteMode: Boolean = false,
+    /** WebView automation is a separate, later grant than plain research. */
+    val allowBrowserAutomation: Boolean = false,
+
     val workspaceUri: String? = null,
     val onboardingDone: Boolean = false,
     val allFilesAccess: Boolean = false,
-    val maxRounds: Int = 8,
+
+    val toolRoundsOrdinary: Int = 6,
+    val toolRoundsComplex: Int = 10,
+
+    /** Accept a model whose artifact has no recorded checksum. Off by default. */
+    val allowUnverifiedModels: Boolean = false,
+
     val searchEndpoint: String = DEFAULT_SEARCH_ENDPOINT,
 ) {
     companion object {
         const val DEFAULT_SEARCH_ENDPOINT = "https://html.duckduckgo.com/html/?q="
-        /** Lite mode drops to this so a 8 GB phone under pressure still answers. */
-        const val LITE_CONTEXT = 2048
-        const val FULL_CONTEXT = 4096
+        const val DEFAULT_CONTEXT = 2048
+        const val EXTENDED_CONTEXT = 4096
+        const val MAX_TOOL_OUTPUT_BYTES = 24_000
     }
 }
 
@@ -55,31 +69,37 @@ class SettingsRepository(private val context: Context) {
         val autoWrite = booleanPreferencesKey("auto_write")
         val confirmDelete = booleanPreferencesKey("confirm_delete")
         val confirmShare = booleanPreferencesKey("confirm_share")
+        val patchApproval = booleanPreferencesKey("patch_approval")
         val allowNetwork = booleanPreferencesKey("allow_network")
-        val liteMode = booleanPreferencesKey("lite_mode")
+        val browserAutomation = booleanPreferencesKey("browser_automation")
         val workspaceUri = stringPreferencesKey("workspace_uri")
         val onboardingDone = booleanPreferencesKey("onboarding_done")
         val allFiles = booleanPreferencesKey("all_files")
-        val maxRounds = intPreferencesKey("max_rounds")
+        val roundsOrdinary = intPreferencesKey("rounds_ordinary")
+        val roundsComplex = intPreferencesKey("rounds_complex")
+        val allowUnverified = booleanPreferencesKey("allow_unverified_models")
         val searchEndpoint = stringPreferencesKey("search_endpoint")
     }
 
     val settings: Flow<AppSettings> = context.settingsStore.data.map { prefs ->
         AppSettings(
             activeModelFile = prefs[Keys.activeModel],
-            contextSize = prefs[Keys.contextSize] ?: AppSettings.FULL_CONTEXT,
-            gpuLayers = prefs[Keys.gpuLayers] ?: 99,
+            contextSize = prefs[Keys.contextSize] ?: AppSettings.DEFAULT_CONTEXT,
+            gpuLayers = prefs[Keys.gpuLayers] ?: 0,
             temperature = prefs[Keys.temperature] ?: 0.7f,
-            thinkingEnabled = prefs[Keys.thinking] ?: true,
+            thinkingEnabled = prefs[Keys.thinking] ?: false,
             allowAutoWrite = prefs[Keys.autoWrite] ?: false,
             confirmDelete = prefs[Keys.confirmDelete] ?: true,
             confirmShare = prefs[Keys.confirmShare] ?: true,
+            requirePatchApproval = prefs[Keys.patchApproval] ?: true,
             allowNetwork = prefs[Keys.allowNetwork] ?: false,
-            liteMode = prefs[Keys.liteMode] ?: false,
+            allowBrowserAutomation = prefs[Keys.browserAutomation] ?: false,
             workspaceUri = prefs[Keys.workspaceUri],
             onboardingDone = prefs[Keys.onboardingDone] ?: false,
             allFilesAccess = prefs[Keys.allFiles] ?: false,
-            maxRounds = prefs[Keys.maxRounds] ?: 8,
+            toolRoundsOrdinary = prefs[Keys.roundsOrdinary] ?: 6,
+            toolRoundsComplex = prefs[Keys.roundsComplex] ?: 10,
+            allowUnverifiedModels = prefs[Keys.allowUnverified] ?: false,
             searchEndpoint = prefs[Keys.searchEndpoint] ?: AppSettings.DEFAULT_SEARCH_ENDPOINT,
         )
     }
@@ -87,23 +107,29 @@ class SettingsRepository(private val context: Context) {
     suspend fun current(): AppSettings = settings.first()
 
     suspend fun setActiveModel(fileName: String?) = edit { it[Keys.activeModel] = fileName ?: "" }
-    suspend fun setContextSize(size: Int) = edit { it[Keys.contextSize] = size }
-    suspend fun setGpuLayers(layers: Int) = edit { it[Keys.gpuLayers] = layers }
-    suspend fun setTemperature(value: Float) = edit { it[Keys.temperature] = value }
+    suspend fun setContextSize(size: Int) = edit { it[Keys.contextSize] = size.coerceIn(1024, 4096) }
+    suspend fun setGpuLayers(layers: Int) = edit { it[Keys.gpuLayers] = layers.coerceIn(0, 99) }
+    suspend fun setTemperature(value: Float) = edit { it[Keys.temperature] = value.coerceIn(0f, 1.5f) }
     suspend fun setThinking(enabled: Boolean) = edit { it[Keys.thinking] = enabled }
     suspend fun setAutoWrite(enabled: Boolean) = edit { it[Keys.autoWrite] = enabled }
     suspend fun setConfirmDelete(enabled: Boolean) = edit { it[Keys.confirmDelete] = enabled }
     suspend fun setConfirmShare(enabled: Boolean) = edit { it[Keys.confirmShare] = enabled }
+    suspend fun setPatchApproval(enabled: Boolean) = edit { it[Keys.patchApproval] = enabled }
     suspend fun setAllowNetwork(enabled: Boolean) = edit { it[Keys.allowNetwork] = enabled }
-    suspend fun setLiteMode(enabled: Boolean) = edit { it[Keys.liteMode] = enabled }
+    suspend fun setBrowserAutomation(enabled: Boolean) = edit { it[Keys.browserAutomation] = enabled }
     suspend fun setWorkspace(uri: String?) = edit { it[Keys.workspaceUri] = uri ?: "" }
     suspend fun setOnboardingDone(done: Boolean) = edit { it[Keys.onboardingDone] = done }
     suspend fun setAllFilesAccess(enabled: Boolean) = edit { it[Keys.allFiles] = enabled }
-    suspend fun setMaxRounds(rounds: Int) = edit { it[Keys.maxRounds] = rounds.coerceIn(1, 16) }
+    suspend fun setToolRounds(ordinary: Int, complex: Int) = edit {
+        it[Keys.roundsOrdinary] = ordinary.coerceIn(1, 8)
+        it[Keys.roundsComplex] = complex.coerceIn(1, 16)
+    }
+    suspend fun setAllowUnverifiedModels(enabled: Boolean) = edit { it[Keys.allowUnverified] = enabled }
     suspend fun setSearchEndpoint(endpoint: String) = edit { it[Keys.searchEndpoint] = endpoint }
 
-    /** Wipes every preference, including the workspace grant. Used by "Delete all data". */
-    suspend fun wipe() = context.settingsStore.edit { it.clear() }
+    suspend fun wipe() {
+        context.settingsStore.edit { it.clear() }
+    }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.settingsStore.edit { block(it) }

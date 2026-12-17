@@ -1,0 +1,113 @@
+# Implementation plan and status
+
+Phases from the blueprint, with what is actually done in this repository. A box
+is ticked only when the code exists and compiles; device-dependent items are
+listed under "needs a device".
+
+## Phase 0 — Baseline and reproducibility
+
+- [x] Repo recorded (branch `main`)
+- [x] Unit tests run (88 passing, `./gradlew test`)
+- [x] Debug build compiles (Kotlin + resources + dex)
+- [x] SDK levels recorded: min 26, target/compile 35
+- [ ] Test device recorded — **needs a device**
+- [x] llama.cpp pinned to `v1.2.0` / `7b923e60af99239b876f33c192b736623ab573cf`
+- [ ] Baseline model load and speed — **needs a device**
+
+## Phase 1 — Native reliability and privacy
+
+- [x] JNI string pointer use-after-release fixed (path copied before release)
+- [x] Load/generate/cancel/unload serialised (mutex + registry + wait)
+- [x] Handle ownership: registry ids, `shared_ptr`, RAII destructor
+- [x] Unload waits for generation to finish (5 s bound)
+- [x] Cancellation reaches the decoder via `abort_callback`
+- [ ] Concurrent lifecycle stress test on device — **needs a device**
+- [x] Backup policy enforced (`allowBackup=false` + both rule files)
+- [x] Foreground service type corrected to `specialUse` with a declared subtype
+- [x] Crash-safe model state: a failed load leaves `FAILED` with the reason
+
+## Phase 2 — Model catalog and resource manager
+
+- [x] Qwen3.5-2B Instruct Q4_K_M is the default
+- [x] Heretic removed as a recommendation
+- [x] SHA-256 + GGUF header/architecture validation on install
+- [x] Resumable download (Range), atomic install, `.part` cleanup
+- [x] Resource budget replaces the `freeMb - modelMb` test
+- [x] 2048 default context, 4096 available after validation
+- [x] One model at a time enforced
+- [ ] Checksum pinned for the real artifact — **needs the file**
+- [ ] CPU vs Vulkan benchmark — **needs a device**
+
+## Phase 3 — Coding agent foundation
+
+- [x] Explicit state machine with refused transitions
+- [x] Strict tool-call validation against the schema
+- [x] Round, retry, deadline and output budgets
+- [x] Cancellation for every tool (timeout + engine stop)
+- [x] Project type detection, ignore rules, bounded indexing
+- [x] Symbol search (regex per language)
+- [x] Relevant-context retrieval (attached blocks + BM25 memory)
+- [x] Patch preview with content-hash conflict detection
+- [x] Approval token required for the write path
+- [x] Patch rollback and stale-patch rejection
+- [x] Structured job results with exit code, stdout, stderr
+
+## Phase 4 — Git and execution backend
+
+- [x] Git status / diff / log (read-only, loose objects, honest when packed)
+- [ ] Isolated agent branch / worktree — not implemented (no git write path)
+- [x] Command policy: argument arrays, shell syntax refused
+- [x] Termux backend with result retrieval (PendingIntent broadcast)
+- [x] Local backend (grep, find, count-lines, tree) with no shell
+- [ ] Remote runner — contract only, nothing uploads code
+- [x] Process timeout and cancellation
+
+## Phase 5 — Browser research
+
+- [x] Separate search / open / find / fetch-document / docs tools
+- [x] URL, title and retrieval time retained in every response
+- [x] Response size and timeout limits
+- [x] Redirect chain and resolved-IP validation, address pinning
+- [x] Private / loopback / link-local / metadata blocked
+- [x] Page content wrapped as untrusted
+- [x] Network toggle with a visible indicator
+
+## Phase 6 — Browser automation
+
+- [x] WebView controller, snapshot, stable element ids
+- [x] Click / type / scroll / back / reload
+- [x] Sensitive-field refusal at the controller
+- [x] Origin-bound navigation validation
+- [x] Session clear
+- [ ] Tabs, downloads, uploads — not implemented
+- [ ] Hostile-redirect and injection tests on device — **needs a device**
+
+## Phase 7 — Vision and advanced coding
+
+- [ ] Image-capable inference contract — **not implemented, not advertised**
+- [ ] Projector support
+- [ ] Multi-file patch groups
+- [ ] Build-failure diagnosis loop (the tools exist; the loop is model-driven)
+
+## Phase 8 — Release hardening
+
+- [x] CI build and unit tests (`.github/workflows/android-ci.yml`)
+- [ ] Instrumentation tests — **needs a device**
+- [ ] Download-interruption, OOM and thermal soak tests — **needs a device**
+- [x] SSRF and workspace-escape unit tests
+- [x] Backup/privacy rules
+- [ ] Accessibility review — **needs a device**
+- [ ] Third-party notices file
+- [ ] Release signing
+
+## Known gaps, stated plainly
+
+1. No device has run this. The Kotlin compiles, resources merge, dexing passes,
+   and 88 unit tests pass; that is not the same as "works on the phone".
+2. Vision is absent. `web_screenshot` is gone with it — the tool that existed
+   before proved nothing.
+3. Git is read-only. Committing from the app is not implemented.
+4. Termux is required for real builds. Without it, `run_tests` reports
+   "no execution backend", never "passed".
+5. The model catalog's checksums are unset until someone runs
+   `scripts/verify-model.sh` on the real file.

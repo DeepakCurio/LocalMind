@@ -78,22 +78,28 @@ class DeviceProbe(private val context: Context) {
 
     fun isPowerSaverOn(): Boolean = powerManager.isPowerSaveMode
 
+    /** Android's own low-RAM flag (ActivityManager.isLowRamDevice). */
+    fun isLowRamDevice(): Boolean = runCatching { activityManager.isLowRamDevice }.getOrDefault(false)
+
+    /** Largest heap the VM will hand out; a hard ceiling on Java-side buffers. */
+    fun memoryClassMb(): Int = activityManager.memoryClass
+
+    /** Physical RAM tier, ignoring virtual/memory-fusion extensions. */
+    fun ramTierGb(): Int = (memory().totalMb / 1024).toInt()
+
     /**
-     * Will a model of this size actually load? The blueprint budgets ~3.9 GB
-     * usable on an 8 GB phone with the system and a few apps running, so we
-     * check the model against what is free right now, not against total RAM.
+     * Deliberately removed: the old `freeMb - modelMb` fit test. Weights are not
+     * the only resident memory, and free memory is not an allocation budget.
+     * Use [ResourceManager.budget], which models the peak.
      */
-    fun fitFor(modelBytes: Long): Fit {
-        val freeMb = memory().availableMb
-        val modelMb = modelBytes / (1024 * 1024)
-        val headroomMb = freeMb - modelMb
-        return when {
-            headroomMb > 900 -> Fit.COMFORTABLE
-            headroomMb > 350 -> Fit.TIGHT
-            else -> Fit.WILL_NOT_FIT
-        }
+    @Deprecated("Use ResourceManager.budget", ReplaceWith("ResourceManager(this).budget(...)"))
+    fun fitFor(modelBytes: Long): Fit = when {
+        ResourceManager(this).budget(null, modelBytes, 2048).verdict ==
+            ResourceManager.Verdict.COMFORTABLE -> Fit.COMFORTABLE
+        memory().availableMb > 900 -> Fit.TIGHT
+        else -> Fit.WILL_NOT_FIT
     }
 
-    /** Suggests Lite mode when RAM is genuinely short. */
-    fun shouldSuggestLiteMode(): Boolean = memory().availableMb < 700
+    /** True when the device is under enough pressure to suggest Lite mode. */
+    fun shouldSuggestLiteMode(): Boolean = memory().availableMb < 700 || isLowRamDevice()
 }

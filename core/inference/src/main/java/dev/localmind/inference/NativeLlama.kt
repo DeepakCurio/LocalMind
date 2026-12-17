@@ -1,12 +1,14 @@
 package dev.localmind.inference
 
 /**
- * Raw JNI surface. Nothing outside this module should touch it — call
- * [LlamaEngine] instead.
+ * Raw JNI surface, pinned to llama.cpp v1.2.0.
  *
- * Every method here is a straight line to a C function in
- * `src/main/cpp/llama_jni.cpp`. Names and signatures must stay in sync with the
- * `Java_dev_localmind_inference_NativeLlama_*` symbols there.
+ * Nothing outside this module should call it — use [ModelLifecycleManager] or
+ * [LlamaEngine]. Every method maps to a `Java_dev_localmind_inference_NativeLlama_*`
+ * symbol in `src/main/cpp/`.
+ *
+ * Handles are registry ids, not pointers: a stale handle is a miss, never a
+ * use-after-free. [unloadModel] waits for an in-flight generation to finish.
  */
 internal object NativeLlama {
 
@@ -19,7 +21,12 @@ internal object NativeLlama {
         fun onToken(piece: String): Boolean
     }
 
+    val available: Boolean get() = libraryLoaded
+
     external fun backendInit()
+
+    /** Unloads every engine and frees llama.cpp global state. */
+    external fun shutdown()
 
     external fun systemInfo(): String
 
@@ -29,14 +36,20 @@ internal object NativeLlama {
         nCtx: Int,
         nThreads: Int,
         gpuLayers: Int,
-        useMmap: Boolean,
-        useMlock: Boolean,
         coreMask: Long,
     ): Long
 
-    external fun freeModel(handle: Long)
+    /** Waits for generation to finish, then frees the model and context. */
+    external fun unloadModel(handle: Long)
+
+    external fun isLoaded(handle: Long): Boolean
+
+    external fun isGenerating(handle: Long): Boolean
 
     external fun describe(handle: Long): String
+
+    /** "params=... size=... template=yes|no" for the Models screen. */
+    external fun modelInfo(handle: Long): String
 
     external fun applyTemplate(
         handle: Long,
@@ -45,6 +58,7 @@ internal object NativeLlama {
         addAssistant: Boolean,
     ): String
 
+    /** Real tokenizer count, or -1 when the engine cannot count. */
     external fun countTokens(handle: Long, text: String): Int
 
     /** Blocking. Call on a background thread. Streams pieces to [listener]. */
@@ -67,7 +81,4 @@ internal object NativeLlama {
     external fun lastStats(handle: Long): DoubleArray
 
     external fun peakRssKb(): Long
-
-    /** True when the native library was compiled into this APK. */
-    val available: Boolean get() = libraryLoaded
 }

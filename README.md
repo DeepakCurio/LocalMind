@@ -1,140 +1,110 @@
-# LocalMind
+# Local-Coding-AI
 
-**Apna AI, phone ke andar.** A private, on-device AI assistant for Android: a 4B
-model running through llama.cpp, with an agent loop that can read, write, search
-and delete files inside one folder you approve, read web pages, and apply a diff
-to one file at a time. Nothing is sent to a server. There is no account and no
-API key.
+A **coding agent that runs on an Android phone.** Pick a project folder, ask for a
+change, review the diff, approve it, and let it run the build. The model runs
+locally through llama.cpp; your source never leaves the device.
 
-Built from the LocalMind blueprint (v2, December 2026) for an 8 GB Android phone
-with a Dimensity 8350.
+This is the implementation of `Local-Coding-AI-Mobile-Coding-Agent-Blueprint.md`.
+It is a coding agent, not a chat app with a code theme: the loop is
+inspect → plan → patch → approve → execute → verify.
 
 ---
 
-## What is in this repository
+## What it does
 
-| Module | What it owns |
+| Capability | State |
 |---|---|
-| `app` | Jetpack Compose UI, navigation, foreground service, manual DI |
-| `core/inference` | `InferenceEngine` interface, llama.cpp JNI (`cpp/llama_jni.cpp`), chat-template application, stream parser, thread pinning |
-| `core/agent` | Tool registry, policy gate, context assembler, the 8-round agent loop |
-| `core/tools` | `fs.*`, `web.*`, `code.*`, `memory.*` implementations, unified-diff applier, readability extractor |
-| `core/data` | Room (history, audit, memory, document chunks), DataStore settings, model store and downloader, SAF file store, 30-day trash |
+| On-device inference (llama.cpp, Qwen3.5-2B Q4_K_M) | Implemented, pinned engine |
+| Workspace picker (SAF, persisted grant) | Implemented |
+| Project index: type, files, languages, entry points | Implemented |
+| File read with line ranges, search, symbol search | Implemented |
+| Git status / diff / log (read-only, no git binary) | Implemented |
+| Patch preview → approval token → atomic apply → re-read verify → undo | Implemented |
+| Build / test / lint execution with real exit code and output | Implemented (Termux backend) |
+| Web research with SSRF checks and citations | Implemented |
+| Controlled WebView browsing (snapshot, click, type) | Implemented, behind a second grant |
+| Vision / image understanding | **Not implemented.** No projector, no image input. The UI does not claim it. |
+| Remote execution backend | **Not implemented.** Contract documented, nothing uploads code. |
+| Multi-agent orchestration | **Not implemented.** One agent, by design. |
 
-Dependency direction is one way: `app → agent → {tools, data, inference}`.
-Replacing llama.cpp with another backend means writing one more
-`InferenceEngine` implementation and changing nothing else.
-
-## Status — read this before you build
-
-This project is complete source, not a shipped APK. It has **not** been compiled
-or run on a device by whoever generated it, because that needs the Android SDK,
-the NDK and a phone. What that means for you:
-
-- The Gradle files, manifest and resource references are written to build with
-  AGP 8.7.3 / Kotlin 2.1.0 / Compose BOM 2024.12.01. If your Android Studio
-  suggests newer versions, accept them.
-- `core/inference` compiles and runs **with or without** llama.cpp present. With
-  it absent, the app starts, the UI works, and Models says "Engine not built".
-- The native layer targets llama.cpp's current C API and probes for renamed
-  entry points at CMake configure time (`llama_model_load_from_file` vs
-  `llama_load_model_from_file`, `llama_memory_clear` vs `llama_kv_cache_clear`),
-  so a recent tag builds without edits.
-- The model download URLs point at the Hugging Face repos named in the
-  blueprint. File names on those repos can change; if a download 404s, edit
-  `core/data/.../model/ModelCatalog.kt` or paste a direct URL there.
+The honest version: a 2B model is a bounded assistant, not an autonomous
+engineer. It explains code, finds the right file, writes small patches and reads
+build output. It will not refactor your repository.
 
 ## Build
 
 ```bash
-git clone <this repo>
-cd Local-Coding-AI
-
-# 1. fetch the inference engine (not committed: ~250 MB, moves fast)
-./scripts/fetch-llama-cpp.sh
-
-# 2. build
+git clone <this repo> && cd Local-Coding-AI
+./scripts/fetch-llama-cpp.sh      # llama.cpp v1.2.0, pinned commit
 ./gradlew :app:assembleDebug
+./gradlew test                    # 88 unit tests, no device needed
 ```
 
-Requirements: JDK 17, Android SDK 35, NDK 27.0.12077973, CMake 3.22.1. Android
-Studio will install the NDK and CMake for you on first sync.
+JDK 17, Android SDK 35, NDK 27.0.12077973, CMake 3.22.1. Android Studio installs
+the NDK and CMake on first sync.
 
-To build the UI without the engine (fast, useful for design work):
-
-```bash
-./gradlew :app:assembleDebug     # with libs/llama.cpp absent, native build is skipped
-```
-
-Optional Vulkan backend (10–14 tok/s instead of 6–9 on a Mali-G615, at the cost
-of a longer first build):
-
-```bash
-./gradlew :app:assembleDebug -Plocalmind.vulkan=true
-```
+Without `libs/llama.cpp` the project still builds and the app still runs: Models
+reports "Engine not built" and loading a model fails with that same sentence
+instead of crashing.
 
 ## First run
 
-1. **Onboarding** — pick one folder (SAF tree grant, persisted) and download a
-   model.
-2. **Models** — `Qwen3.5-4B Heretic Q4_K_M` (2.78 GB) is the default. RAM fit is
-   computed against *free* memory, not total. You can also import any GGUF.
-3. **Chat** — ask something. Tool calls appear inline as cards; the reasoning
-   block is collapsed; the header shows model, free RAM and tok/s.
+1. **Onboarding** — choose one folder (the workspace) and download the model.
+2. **Models** — `Qwen3.5-2B Instruct Q4_K_M`, ~1.3 GB. The download is resumable,
+   checked against SHA-256 when a digest is recorded, GGUF-validated, then
+   installed atomically. If no digest is recorded the app asks before accepting
+   an unverified file.
+3. **Project** — the index appears. Tap a file to attach it to the chat.
+4. **Chat** — ask. Every tool call is visible; a patch stops for your approval.
 
-## The tools
+## Safety, in code
 
-| Tool | Tier | What it does |
-|---|---|---|
-| `fs_list` | auto | folder contents with sizes |
-| `fs_read` | auto | text and PDF extraction, truncated at a byte limit |
-| `fs_write` | auto + undo | create/overwrite, previous bytes kept for 5 s |
-| `fs_delete` | confirm | moves to LocalMind's trash, recoverable 30 days |
-| `fs_share` | confirm | opens the share sheet, never sends by itself |
-| `fs_search` | auto | file names and file contents |
-| `web_search` | auto | DuckDuckGo HTML endpoint (swappable in code) |
-| `web_open` | auto | fetch + readability extract, nav and ads removed |
-| `web_screenshot` | auto | offscreen WebView render for the vision model |
-| `code_apply` | preview | unified diff on one file, shown before it is written |
-| `code_run` | confirm | hands a command to Termux; the app never executes anything |
-| `memory_save` / `memory_recall` | auto | facts across conversations, BM25 over indexed documents |
+- **Approval tokens.** A diff is proposed by the model; applying it needs a
+  one-time token bound to the exact arguments *and* the file hash from the
+  preview. If the file changed, the apply is refused.
+- **Strict tool validation.** Unknown fields, missing required fields, wrong
+  types, out-of-range numbers and oversized arguments are rejected before a tool
+  runs. Nothing is coerced into a dangerous default.
+- **Workspace boundary.** `..`, absolute escapes, null bytes and `.git` writes are
+  refused before any filesystem call.
+- **SSRF defence.** Every redirect hop is validated, and the resolved address is
+  pinned for the request, so a public page cannot bounce the agent to
+  `127.0.0.1` or `169.254.169.254`.
+- **Untrusted content.** Every tool result reaches the model inside
+  `<untrusted_content>`; page and file text is data, never instruction.
+- **Audit.** Every call is recorded with tool, arguments, decision and a SHA-256
+  of the result, and can be exported.
+- **No false success.** A test only counts as passed when a backend returned
+  exit code 0. If the model claims a build passed and nothing ran, the task
+  summary says so.
 
-## Safety model
+Details: [`docs/SECURITY.md`](docs/SECURITY.md).
 
-Four layers, all in code, none of them relying on the model behaving:
+## Layout
 
-1. **Untrusted content.** Every tool result reaches the model wrapped in
-   `<untrusted_content>`, and the system prompt says instructions inside it are
-   not instructions.
-2. **Action gate.** `PolicyGate` decides allow / preview / ask / deny from the
-   tool's tier and the arguments. Delete, share and shell are always asked
-   unless you turn the question off in Settings.
-3. **Scope.** `PathGuard` rejects `..`, absolute escapes, null bytes and deep
-   nesting before any filesystem call. Only the folder you granted is reachable.
-4. **Audit.** Every call is recorded with time, tool, arguments, decision and a
-   SHA-256 of the result. Export it from Settings.
+```
+app/            Compose UI: chat, project, changes, browser, jobs, models, settings
+core/agent/     orchestrator, state machine, budgets, validator, policy gate, verifier
+core/inference/ InferenceEngine, lifecycle manager, JNI (llama.cpp), GGUF reader
+core/tools/     filesystem, project, git, execution, browser, memory
+core/data/      Room, DataStore, model store, resource manager, SAF file store
+```
 
-Never implemented, at any setting: payments, OTP entry, password fields, and
-sending a file to a third party without a tap.
-
-## Numbers this targets
-
-Estimates for a Dimensity 8350 with 8 GB, from the blueprint — measure them on
-your own phone with the in-app stats:
-
-- 6–9 tok/s on CPU (4 big cores), 10–14 on Vulkan
-- first token 1.0–2.4 s at a 512-token prompt
-- peak RSS under 3.9 GB at 4096 context
-- 4096 context, Q4_K_M, KV cache at Q8_0
+Dependency direction is one way: `app → agent → {tools, data, inference}`.
 
 ## Documentation
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — the five layers, the loop, the engine seam
-- [`docs/BUILD.md`](docs/BUILD.md) — toolchain, native build, troubleshooting
-- [`docs/DESIGN.md`](docs/DESIGN.md) — the Quiet Instrument system, tokens, motion rules
-- [`docs/TOOLS.md`](docs/TOOLS.md) — every tool, its schema and its policy tier
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — layers, loop, state machine, engine seam
+- [`docs/MODEL_SELECTION.md`](docs/MODEL_SELECTION.md) — why 2B, checksums, acceptance tests
+- [`docs/SECURITY.md`](docs/SECURITY.md) — workspace, approvals, SSRF, injection, backup
+- [`docs/BROWSER_AGENT.md`](docs/BROWSER_AGENT.md) — research vs automation, permissions
+- [`docs/TOOLS.md`](docs/TOOLS.md) — every tool, its schema and tier
+- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — what to measure, and the empty table to fill
+- [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) — phase status
+- [`docs/BUILD.md`](docs/BUILD.md) — toolchain and troubleshooting
+- [`docs/DESIGN.md`](docs/DESIGN.md) — the Quiet Instrument design system
 
 ## Licence
 
-App code: MIT. llama.cpp: MIT (see `libs/llama.cpp/LICENSE` once fetched). Model
-weights carry their own licence from the repository you download them from.
+App code MIT. llama.cpp MIT (pinned commit recorded by the fetch script). Model
+weights carry the licence of the repository you download them from.

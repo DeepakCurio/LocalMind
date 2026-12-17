@@ -45,11 +45,11 @@ fun OnboardingScreen(
             .padding(24.dp),
     ) {
         Spacer(Modifier.height(28.dp))
-        Text("Apna AI.", style = LM.type.title, color = LM.colors.text)
+        Text("Coding agent.", style = LM.type.title, color = LM.colors.text)
         Text("Apne phone mein.", style = LM.type.title, color = LM.colors.signal)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Qwen3.5-4B, Heretic. 2.78 GB. Kabhi internet nahi chahiye.",
+            "Qwen3.5-2B, Q4_K_M. ~1.3 GB. Code phone se bahar nahi jaata.",
             style = LM.type.body,
             color = LM.colors.text2,
         )
@@ -57,10 +57,10 @@ fun OnboardingScreen(
         Spacer(Modifier.height(26.dp))
         LMCard {
             Column {
-                FeatureRow("Files", "padhna, likhna, delete, share")
-                FeatureRow("Browser", "search aur page padhna")
-                FeatureRow("Notifications", "lamba kaam khatam hone par")
-                FeatureRow("Code", "ek file ka diff, preview ke saath")
+                FeatureRow("Project", "tree, search, symbols, Git status")
+                FeatureRow("Patch", "diff pehle, likhna baad mein")
+                FeatureRow("Jobs", "build aur test, asli exit code")
+                FeatureRow("Browser", "research, alag se automation")
             }
         }
 
@@ -80,7 +80,7 @@ fun OnboardingScreen(
         Step(
             index = "02",
             title = "Model download karo",
-            body = "Q4_K_M, 2.78 GB. Ek baar download, phir hamesha offline.",
+            body = "Qwen3.5-2B Q4_K_M, ~1.3 GB. Checksum verify hota hai, phir offline.",
             done = false,
             action = "Models kholo",
             onAction = onDownloadModel,

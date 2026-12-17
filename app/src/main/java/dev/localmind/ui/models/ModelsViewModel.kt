@@ -4,11 +4,13 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.localmind.AppContainer
-import dev.localmind.data.device.Fit
+import dev.localmind.data.device.ResourceManager
 import dev.localmind.data.model.DownloadState
+import dev.localmind.data.model.Integrity
 import dev.localmind.data.model.InstalledModel
 import dev.localmind.data.model.ModelCatalog
 import dev.localmind.data.model.ModelEntry
+import dev.localmind.inference.ModelManifest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,28 +18,31 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class ModelCard(
+data class ModelCardState(
     val entry: ModelEntry,
     val installed: Boolean = false,
+    val integrity: Integrity? = null,
     val active: Boolean = false,
-    val progress: Float = 0f,
-    val downloadedBytes: Long = 0,
-    val speedBytesPerSecond: Long = 0,
     val downloading: Boolean = false,
-    val fit: Fit = Fit.COMFORTABLE,
+    val progress: Float = 0f,
+    val bytes: Long = 0,
+    val speed: Long = 0,
+    val budget: ResourceManager.Budget? = null,
 )
 
 data class ModelsUiState(
+    val cards: List<ModelCardState> = emptyList(),
     val installed: List<InstalledModel> = emptyList(),
-    val cards: List<ModelCard> = emptyList(),
     val freeStorageGb: Double = 0.0,
     val freeMemoryMb: Long = 0,
-    val activeModel: String? = null,
+    val profile: ResourceManager.Profile = ResourceManager.Profile.STANDARD,
+    val contextSize: Int = 2048,
+    val engineBuilt: Boolean = true,
     val loadingModel: Boolean = false,
+    val verifying: Boolean = false,
     val error: String? = null,
     val message: String? = null,
-    val engineBuilt: Boolean = true,
-    val threadPlan: String = "",
+    val needsUnverifiedConfirm: ModelEntry? = null,
 )
 
 class ModelsViewModel(private val container: AppContainer) : ViewModel() {
@@ -51,8 +56,8 @@ class ModelsViewModel(private val container: AppContainer) : ViewModel() {
         refresh()
         viewModelScope.launch {
             container.settings.settings.collect { settings ->
-                _state.update { it.copy(activeModel = settings.activeModelFile) }
-                rebuildCards()
+                _state.update { it.copy(contextSize = settings.contextSize) }
+                rebuild()
             }
         }
     }
@@ -60,57 +65,67 @@ class ModelsViewModel(private val container: AppContainer) : ViewModel() {
     fun refresh() {
         viewModelScope.launch {
             val storage = container.probe.storage()
-            val memory = container.probe.memory()
             _state.update {
                 it.copy(
-                    installed = container.models.installed(),
                     freeStorageGb = storage.freeGb,
-                    freeMemoryMb = memory.availableMb,
+                    freeMemoryMb = container.probe.memory().availableMb,
+                    profile = container.resources.profile(),
                     engineBuilt = dev.localmind.inference.BuildConfig.NATIVE_ENGINE,
-                    threadPlan = container.engine.threadPlan.summary,
+                    installed = container.models.installed(),
                 )
             }
-            rebuildCards()
+            rebuild()
         }
     }
 
-    private fun rebuildCards() {
+    private fun rebuild() {
         val installed = container.models.installed()
-        val active = _state.value.activeModel
-        val cards = ModelCatalog.entries.map { entry ->
+        val entries = ModelCatalog.all()
+        val cards = entries.map { entry ->
             val existing = _state.value.cards.firstOrNull { it.entry.id == entry.id }
-            ModelCard(
+            val file = installed.firstOrNull { it.name == entry.fileName }
+            val manifest = file?.manifest
+            ModelCardState(
                 entry = entry,
-                installed = installed.any { it.name == entry.fileName },
-                active = active == entry.fileName,
-                progress = existing?.progress ?: 0f,
-                downloadedBytes = existing?.downloadedBytes ?: 0L,
-                speedBytesPerSecond = existing?.speedBytesPerSecond ?: 0L,
+                installed = file != null,
+                integrity = file?.integrity,
+                active = existing?.active ?: false,
                 downloading = existing?.downloading ?: false,
-                fit = container.probe.fitFor(entry.sizeBytes),
+                progress = existing?.progress ?: 0f,
+                bytes = existing?.bytes ?: 0L,
+                speed = existing?.speed ?: 0L,
+                budget = container.resources.budget(manifest, entry.sizeBytes, _state.value.contextSize),
             )
         }
-        _state.update { it.copy(cards = cards, installed = installed) }
+        _state.update { it.copy(cards = cards, installed = installed, needsUnverifiedConfirm = null) }
     }
 
-    fun download(entry: ModelEntry) {
+    fun download(entry: ModelEntry, allowUnverified: Boolean = false) {
         if (jobs[entry.id]?.isActive == true) return
+        if (!entry.checksumKnown && !allowUnverified) {
+            _state.update { it.copy(needsUnverifiedConfirm = entry) }
+            return
+        }
         jobs[entry.id] = viewModelScope.launch {
-            container.models.download(entry).collect { downloadState ->
+            container.models.download(entry, allowUnverified).collect { downloadState ->
                 when (downloadState) {
                     is DownloadState.Progress -> updateCard(entry.id) {
                         it.copy(
                             downloading = true,
                             progress = downloadState.fraction,
-                            downloadedBytes = downloadState.bytes,
-                            speedBytesPerSecond = downloadState.bytesPerSecond,
+                            bytes = downloadState.bytes,
+                            speed = downloadState.bytesPerSecond,
                         )
                     }
+
+                    is DownloadState.Verifying -> updateCard(entry.id) { it.copy(downloading = true, progress = 1f) }
 
                     is DownloadState.Done -> {
                         updateCard(entry.id) { it.copy(downloading = false, progress = 1f) }
                         container.settings.setActiveModel(entry.fileName)
-                        _state.update { it.copy(message = "${entry.label} downloaded") }
+                        _state.update {
+                            it.copy(message = "${entry.label} downloaded and verified (${if (downloadState.verified) "checksum ok" else "unverified"})")
+                        }
                         refresh()
                     }
 
@@ -125,38 +140,74 @@ class ModelsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun cancelDownload(entry: ModelEntry) {
         jobs.remove(entry.id)?.cancel()
-        updateCard(entry.id) { it.copy(downloading = false, progress = 0f) }
+        updateCard(entry.id) { it.copy(downloading = false) }
     }
 
-    fun import(uri: Uri, fileName: String) {
+    fun dismissUnverified() = _state.update { it.copy(needsUnverifiedConfirm = null) }
+
+    fun import(uri: Uri, name: String) {
         viewModelScope.launch {
-            _state.update { it.copy(message = "Copying $fileName…") }
-            container.models.importFromUri(uri, fileName)
+            container.models.importFromUri(uri, name)
                 .onSuccess { file ->
                     container.settings.setActiveModel(file.name)
                     _state.update { it.copy(message = "${file.name} imported") }
                     refresh()
                 }
-                .onFailure { error ->
-                    _state.update { it.copy(error = error.message ?: "Import failed") }
-                }
+                .onFailure { _state.update { s -> s.copy(error = it.message ?: "Import failed") } }
+        }
+    }
+
+    fun verify(fileName: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(verifying = true) }
+            val entry = ModelCatalog.byFileName(fileName)
+            val (integrity, digest) = container.models.verify(fileName, entry)
+            _state.update {
+                it.copy(
+                    verifying = false,
+                    message = when (integrity) {
+                        Integrity.VERIFIED -> "$fileName: checksum matches the catalog"
+                        Integrity.UNVERIFIED -> "$fileName: GGUF ok, no checksum recorded. sha256 ${digest?.take(16)}…"
+                        Integrity.MISMATCH -> "$fileName: checksum does not match. Do not load it."
+                        Integrity.UNREADABLE -> "$fileName: not a readable GGUF"
+                    },
+                    error = if (integrity == Integrity.MISMATCH) "Checksum mismatch" else null,
+                )
+            }
+            refresh()
         }
     }
 
     fun activate(fileName: String) {
         viewModelScope.launch {
-            container.settings.setActiveModel(fileName)
+            val entry = ModelCatalog.byFileName(fileName)
+            val installed = container.models.installed().firstOrNull { it.name == fileName }
+            if (installed != null && entry?.sha256 != null && installed.integrity == Integrity.MISMATCH) {
+                _state.update { it.copy(error = "Refusing to load: the checksum does not match.") }
+                return@launch
+            }
+            val manifest = installed?.manifest
+            val fit = container.resources.budget(manifest, installed?.sizeBytes ?: 0, _state.value.contextSize)
+            if (fit.verdict == ResourceManager.Verdict.WONT_FIT) {
+                _state.update {
+                    it.copy(error = "Not enough free memory: estimated peak ${fit.totalMb} MB, free ${fit.availableMb} MB")
+                }
+                return@launch
+            }
+
             _state.update { it.copy(loadingModel = true, error = null) }
             val settings = container.settings.current()
-            val ctx = if (settings.liteMode) 2048 else settings.contextSize
             runCatching {
-                container.engine.load(container.models.file(fileName).absolutePath, ctx, settings.gpuLayers)
+                container.engine.load(
+                    container.models.file(fileName).absolutePath,
+                    settings.contextSize,
+                    settings.gpuLayers,
+                )
             }.onSuccess {
-                _state.update { it.copy(loadingModel = false, message = "$fileName loaded") }
+                container.settings.setActiveModel(fileName)
+                _state.update { s -> s.copy(loadingModel = false, message = "$fileName loaded") }
             }.onFailure { error ->
-                _state.update {
-                    it.copy(loadingModel = false, error = error.message ?: "Could not load the model")
-                }
+                _state.update { s -> s.copy(loadingModel = false, error = error.message ?: "Load failed") }
             }
             refresh()
         }
@@ -164,9 +215,8 @@ class ModelsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun delete(fileName: String) {
         viewModelScope.launch {
-            container.engine.free()
+            container.engine.unload()
             container.models.delete(fileName)
-            if (_state.value.activeModel == fileName) container.settings.setActiveModel(null)
             _state.update { it.copy(message = "$fileName deleted") }
             refresh()
         }
@@ -174,7 +224,7 @@ class ModelsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun clearMessages() = _state.update { it.copy(message = null, error = null) }
 
-    private fun updateCard(id: String, transform: (ModelCard) -> ModelCard) {
+    private fun updateCard(id: String, transform: (ModelCardState) -> ModelCardState) {
         _state.update { current ->
             current.copy(cards = current.cards.map { if (it.entry.id == id) transform(it) else it })
         }

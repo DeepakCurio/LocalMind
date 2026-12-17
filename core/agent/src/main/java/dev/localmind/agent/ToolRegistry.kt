@@ -3,17 +3,20 @@ package dev.localmind.agent
 import dev.localmind.inference.ToolSpec
 import dev.localmind.tools.Tier
 import dev.localmind.tools.Tool
+import dev.localmind.tools.ToolResult
 import dev.localmind.tools.ToolUnavailableException
+import kotlinx.serialization.json.JsonObject
 
-/** A tool call as the model emitted it, before anything has run. */
-data class ToolCall(val name: String, val argumentsJson: String)
+/** A tool call as the model emitted it. */
+data class ToolCall(val name: String, val argumentsJson: String) {
+    val fingerprint: String get() = "$name|${argumentsJson.trim()}"
+}
 
 /**
- * Holds every tool the app offers and answers "do you have this?".
+ * Every tool the app offers, plus a per-task scope.
  *
- * Name matching is forgiving on purpose: models write `fs.read`, `fs-read` and
- * `fs_read` for the same thing, and rejecting the first two would burn a round
- * for no reason.
+ * Name matching is forgiving (`fs.read`, `fs-read`, `fs_read` are one tool)
+ * because burning a round on punctuation is a waste of a 2B model's budget.
  */
 class ToolRegistry(tools: List<Tool>) {
 
@@ -21,7 +24,9 @@ class ToolRegistry(tools: List<Tool>) {
 
     val all: List<Tool> get() = byKey.values.toList()
 
-    fun specs(): List<ToolSpec> = all.map { it.spec }
+    fun specs(allowed: Set<String>? = null): List<ToolSpec> = all
+        .filter { allowed == null || it.spec.name in allowed }
+        .map { it.spec }
 
     fun known(name: String): Boolean = byKey.containsKey(normalize(name))
 
@@ -29,18 +34,30 @@ class ToolRegistry(tools: List<Tool>) {
 
     fun tierOf(name: String): Tier = find(name)?.tier ?: Tier.BLOCKED
 
+    fun names(): List<String> = all.map { it.spec.name }.sorted()
+
     companion object {
         fun normalize(name: String): String =
             name.trim().lowercase().replace('.', '_').replace('-', '_')
     }
 }
 
-/** Wraps a tool so a missing permission becomes a message instead of a crash. */
-suspend fun Tool.runGuarded(args: kotlinx.serialization.json.JsonObject) =
-    try {
-        run(args)
-    } catch (e: ToolUnavailableException) {
-        dev.localmind.tools.ToolResult.error(e.message ?: "Tool unavailable")
-    } catch (e: SecurityException) {
-        dev.localmind.tools.ToolResult.error(e.message ?: "Blocked for safety")
-    }
+/**
+ * Runs a tool, turning expected failures into results.
+ *
+ * Nothing here catches CancellationException: cancellation must propagate so the
+ * coroutine actually stops.
+ */
+suspend fun Tool.runGuarded(args: JsonObject): ToolResult = try {
+    run(args)
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: ToolUnavailableException) {
+    ToolResult.error(e.message ?: "Tool unavailable", dev.localmind.tools.ErrorCode.UNAVAILABLE)
+} catch (e: SecurityException) {
+    ToolResult.error(e.message ?: "Blocked for safety", dev.localmind.tools.ErrorCode.BLOCKED)
+} catch (e: IllegalArgumentException) {
+    ToolResult.error(e.message ?: "Bad arguments", dev.localmind.tools.ErrorCode.INVALID_ARGS)
+} catch (e: Exception) {
+    ToolResult.error(e.message ?: "Tool failed", dev.localmind.tools.ErrorCode.INTERNAL)
+}

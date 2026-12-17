@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.localmind.AppContainer
 import dev.localmind.data.db.AuditEntity
 import dev.localmind.data.settings.AppSettings
+import dev.localmind.inference.EngineState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,13 +19,15 @@ data class DeviceHealth(
     val batteryPercent: Int = 0,
     val batteryTempC: Float = 0f,
     val charging: Boolean = false,
-    val thermalStatus: Int = 0,
-    val powerSaver: Boolean = false,
+    val thermalLabel: String = "unknown",
+    val thermalThrottle: Boolean = false,
+    val lowRam: Boolean = false,
 )
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val health: DeviceHealth = DeviceHealth(),
+    val engine: EngineState = EngineState(),
     val audit: List<AuditEntity> = emptyList(),
     val auditExport: String? = null,
     val message: String? = null,
@@ -37,23 +40,23 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            container.settings.settings.collect { settings ->
-                _state.update { it.copy(settings = settings) }
-            }
+            container.settings.settings.collect { s -> _state.update { it.copy(settings = s) } }
         }
         viewModelScope.launch {
-            container.audit.observe(120).collect { records ->
-                _state.update { it.copy(audit = records) }
-            }
+            container.audit.observe(60).collect { records -> _state.update { it.copy(audit = records) } }
         }
-        viewModelScope.launch { refreshHealth() }
+        viewModelScope.launch {
+            container.engine.engineState.collect { engine -> _state.update { it.copy(engine = engine) } }
+        }
+        viewModelScope.launch { pollHealth() }
     }
 
-    private suspend fun refreshHealth() {
+    private suspend fun pollHealth() {
         while (true) {
             val memory = container.probe.memory()
             val storage = container.probe.storage()
             val battery = container.probe.battery()
+            val thermal = container.thermal.current()
             _state.update {
                 it.copy(
                     health = DeviceHealth(
@@ -63,8 +66,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
                         batteryPercent = battery.percent,
                         batteryTempC = battery.temperatureC,
                         charging = battery.charging,
-                        thermalStatus = container.probe.thermalStatus(),
-                        powerSaver = container.probe.isPowerSaverOn(),
+                        thermalLabel = thermal.label,
+                        thermalThrottle = thermal.shouldThrottle,
+                        lowRam = container.probe.isLowRamDevice(),
                     ),
                 )
             }
@@ -72,25 +76,21 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun setAutoWrite(value: Boolean) = launch { container.settings.setAutoWrite(value) }
-    fun setConfirmDelete(value: Boolean) = launch { container.settings.setConfirmDelete(value) }
-    fun setConfirmShare(value: Boolean) = launch { container.settings.setConfirmShare(value) }
-    fun setAllowNetwork(value: Boolean) = launch { container.settings.setAllowNetwork(value) }
-    fun setThinking(value: Boolean) = launch { container.settings.setThinking(value) }
-
-    fun setLiteMode(value: Boolean) = launch {
-        container.settings.setLiteMode(value)
-        container.settings.setContextSize(if (value) 2048 else 4096)
-        _state.update {
-            it.copy(message = if (value) "Lite mode: IQ4_XS + 2048 context" else "Full mode: 4096 context")
-        }
-    }
-
-    fun setContextSize(size: Int) = launch { container.settings.setContextSize(size) }
+    fun setAutoWrite(v: Boolean) = run { container.settings.setAutoWrite(v) }
+    fun setConfirmDelete(v: Boolean) = run { container.settings.setConfirmDelete(v) }
+    fun setConfirmShare(v: Boolean) = run { container.settings.setConfirmShare(v) }
+    fun setPatchApproval(v: Boolean) = run { container.settings.setPatchApproval(v) }
+    fun setNetwork(v: Boolean) = run { container.settings.setAllowNetwork(v) }
+    fun setBrowserAutomation(v: Boolean) = run { container.settings.setBrowserAutomation(v) }
+    fun setThinking(v: Boolean) = run { container.settings.setThinking(v) }
+    fun setContext(size: Int) = run { container.settings.setContextSize(size) }
+    fun setGpuLayers(layers: Int) = run { container.settings.setGpuLayers(layers) }
+    fun setUnverified(v: Boolean) = run { container.settings.setAllowUnverifiedModels(v) }
+    fun setRounds(ordinary: Int, complex: Int) = run { container.settings.setToolRounds(ordinary, complex) }
 
     fun exportAudit() = launch {
         val json = container.audit.exportJson()
-        _state.update { it.copy(auditExport = json, message = "${json.length} bytes of audit log ready") }
+        _state.update { it.copy(auditExport = json, message = "${json.length} bytes ready to copy") }
     }
 
     fun clearAudit() = launch {
@@ -98,21 +98,32 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
         _state.update { it.copy(auditExport = null, message = "Audit log cleared") }
     }
 
-    /** Everything the app stored, gone. Models stay: they are 3 GB of download. */
+    fun unloadModel() = launch {
+        container.engine.unload()
+        _state.update { it.copy(message = "Model unloaded, memory released") }
+    }
+
+    /** Everything private, gone. Models stay: they are a 1.3 GB download. */
     fun wipeData() = launch {
-        container.engine.free()
+        container.engine.unload()
         container.messages.clear(dev.localmind.ui.chat.ChatViewModel.CONVERSATION_ID)
         container.memory.clear()
         container.audit.clear()
         container.trash.empty()
         container.undo.clear()
+        container.proposals.clear()
+        container.approvalTokens.clear()
+        container.jobRegistry.clear()
+        container.webController.close()
         container.settings.wipe()
-        _state.update { it.copy(message = "Conversations, memory and audit are gone") }
+        _state.update { it.copy(message = "Conversations, memory, audit and browser session are gone") }
     }
 
     fun clearMessage() = _state.update { it.copy(message = null) }
 
-    private fun launch(block: suspend () -> Unit) {
+    private fun run(block: suspend () -> Unit) {
         viewModelScope.launch { runCatching { block() } }
     }
+
+    private fun launch(block: suspend () -> Unit) = run(block)
 }

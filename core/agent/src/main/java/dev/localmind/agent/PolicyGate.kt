@@ -2,48 +2,41 @@ package dev.localmind.agent
 
 import dev.localmind.data.files.PathGuard
 import dev.localmind.data.settings.AppSettings
+import dev.localmind.tools.ApprovalToken
+import dev.localmind.tools.ApprovalTokenStore
+import dev.localmind.tools.ArgHash
 import dev.localmind.tools.Tier
-import kotlinx.serialization.json.Json
+import dev.localmind.tools.Tool
 import kotlinx.serialization.json.JsonObject
-
-sealed interface Decision {
-    data object Allow : Decision
-    /** Runs, but the UI must offer a 5 second undo. */
-    data object AllowWithUndo : Decision
-    data class ShowPreview(val reason: String) : Decision
-    data class AskUser(val reason: String) : Decision
-    data class Deny(val reason: String) : Decision
-    /** Malformed call: the message goes back to the model as a correction. */
-    data class Retry(val reason: String) : Decision
-}
+import kotlinx.serialization.json.JsonPrimitive
+import java.util.UUID
 
 /**
- * The thirty lines that hold the whole safety model.
+ * The permission decision for one tool call.
  *
- * Everything destructive or outbound passes through here, and the model cannot
- * argue its way past it: the decision is made from the tool's tier and the
- * arguments, never from what the model said about itself.
+ * Made only from the tool's tier and the arguments — never from what the model
+ * said about itself, and never influenced by text inside a tool result.
  */
-class PolicyGate(private val registry: ToolRegistry) {
+class PolicyGate(private val tokens: ApprovalTokenStore) {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    sealed interface Decision {
+        data object Allow : Decision
+        data class AskUser(val reason: String, val risk: Tier) : Decision
+        data class Deny(val reason: String) : Decision
+        data class Retry(val reason: String) : Decision
+    }
 
-    fun decide(call: ToolCall, settings: AppSettings): Decision {
-        if (call.name == INVALID_CALL) {
-            return Decision.Retry("That was not valid JSON. Reply with a single <tool_call> block containing name and arguments.")
+    fun decide(
+        tool: Tool?,
+        call: ToolCall,
+        args: JsonObject,
+        settings: AppSettings,
+    ): Decision {
+        if (tool == null) {
+            return Decision.Deny(
+                "There is no tool called \"${call.name}\". Use one from the list.",
+            )
         }
-
-        val tool = registry.find(call.name)
-            ?: return Decision.Deny("There is no tool called \"${call.name}\". Use one from the list.")
-
-        val args = runCatching {
-            json.parseToJsonElement(call.argumentsJson) as? JsonObject
-                ?: return Decision.Retry("arguments must be a JSON object.")
-        }.getOrElse {
-            return Decision.Retry("arguments is not valid JSON: ${it.message}. Fix it and try once more.")
-        }
-
-        // Blocked outright, whatever the user's settings say.
         if (tool.tier == Tier.BLOCKED) {
             return Decision.Deny("${tool.spec.name} is disabled in this app.")
         }
@@ -51,38 +44,109 @@ class PolicyGate(private val registry: ToolRegistry) {
             return Decision.Deny("This app never fills payment, OTP or password fields.")
         }
 
-        // Layer 3: scope. A path that leaves the approved folder never runs.
-        val path = (args["path"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        // Scope: a path outside the approved folder never reaches a tool.
+        val path = (args["path"] as? JsonPrimitive)?.content
         if (path != null) {
-            runCatching { PathGuard.segments(path) }.onFailure {
+            val segments = runCatching { PathGuard.segments(path) }.getOrElse {
                 return Decision.Deny("That path is outside the folder you approved.")
+            }
+            if (segments.isEmpty() && tool.tier != Tier.AUTO_READ) {
+                return Decision.Deny("A file path is required for this action.")
             }
         }
 
         return when (tool.tier) {
-            Tier.AUTO -> Decision.Allow
-            Tier.AUTO_WITH_UNDO -> Decision.AllowWithUndo
-            Tier.PREVIEW -> Decision.ShowPreview("This changes a file. Review the diff first.")
-            Tier.CONFIRM -> when {
-                tool.spec.name == "fs_delete" && !settings.confirmDelete -> Decision.Allow
-                tool.spec.name == "fs_share" && !settings.confirmShare -> Decision.Allow
-                else -> Decision.AskUser(reasonFor(tool.spec.name))
+            Tier.AUTO_READ -> Decision.Allow
+            Tier.PREVIEW -> Decision.Allow
+            Tier.NETWORK_READ -> if (settings.allowNetwork) {
+                Decision.Allow
+            } else {
+                Decision.Deny("Internet access is off, so web tools cannot run.")
             }
+
+            Tier.APPROVAL_WRITE -> when {
+                // Auto-write is a narrow, documented exception, not a blanket grant.
+                settings.allowAutoWrite && AutoWritePolicy.allows(tool.spec.name, path) ->
+                    Decision.Allow
+                settings.requirePatchApproval -> Decision.AskUser(
+                    "The agent wants to write ${path ?: "a file"}.",
+                    tool.tier,
+                )
+                else -> Decision.Allow
+            }
+
+            Tier.CONFIRM_EXECUTION -> Decision.AskUser(
+                "The agent wants to run ${tool.spec.name} on your project.",
+                tool.tier,
+            )
+
+            Tier.HIGH_RISK -> Decision.AskUser(
+                when (tool.spec.name) {
+                    "fs_delete" -> "The agent wants to move a file to the trash."
+                    "fs_share" -> "The agent wants to open the share sheet for a file."
+                    else -> "The agent wants to do something that cannot be undone."
+                },
+                tool.tier,
+            )
+
             Tier.BLOCKED -> Decision.Deny("${tool.spec.name} is disabled in this app.")
         }
     }
 
-    private fun reasonFor(tool: String): String = when (tool) {
-        "fs_delete" -> "The model wants to move a file to the trash."
-        "fs_share" -> "The model wants to open the share sheet for a file."
-        "code_run" -> "The model wants to run a shell command in Termux."
-        else -> "The model wants to use $tool."
-    }
+    /** Issues the one-time approval a write needs. Called only after the user says yes. */
+    fun issueApproval(
+        toolName: String,
+        argsJson: String,
+        targetPath: String,
+        baseFileHash: String?,
+        ttlMs: Long = 120_000,
+    ): ApprovalToken = tokens.issue(
+        ApprovalToken(
+            id = UUID.randomUUID().toString(),
+            tool = toolName,
+            argsHash = ArgHash.of(toolName, argsJson),
+            targetPath = targetPath,
+            baseFileHash = baseFileHash,
+            issuedAt = System.currentTimeMillis(),
+            expiresAt = System.currentTimeMillis() + ttlMs,
+        ),
+    )
 
     private companion object {
-        const val INVALID_CALL = "__invalid__"
-
-        /** Never reachable, at any tier, for any user setting. */
+        /** Unreachable at any tier, for any setting. */
         val NEVER_ALLOWED = setOf("pay", "payment", "otp", "fill_password", "credential_write")
     }
+}
+
+/**
+ * The only writes that may run without a tap, and only when the user turned
+ * auto-write on: inside the workspace, a text file, small, not a secret, not
+ * inside .git.
+ */
+object AutoWritePolicy {
+
+    private val allowedExtensions = setOf(
+        "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "rs", "go", "c", "h", "cpp", "hpp",
+        "md", "txt", "json", "yaml", "yml", "xml", "gradle", "toml", "csv", "html", "css", "sh",
+    )
+
+    private val forbiddenNames = listOf(
+        ".env", "keystore", ".jks", ".p12", "credentials", "id_rsa", "secrets",
+    )
+
+    private const val maxAutoBytes = 64 * 1024
+
+    fun allows(toolName: String, path: String?): Boolean {
+        if (path == null) return false
+        if (toolName != "fs_write") return false
+        val relative = runCatching { PathGuard.relative(path) }.getOrNull() ?: return false
+        if (relative.isEmpty()) return false
+        if (relative.split('/').any { it == ".git" }) return false
+        val name = relative.substringAfterLast('/').lowercase()
+        if (forbiddenNames.any { name.contains(it) }) return false
+        val extension = name.substringAfterLast('.', "")
+        return extension in allowedExtensions
+    }
+
+    fun maxBytes(): Int = maxAutoBytes
 }

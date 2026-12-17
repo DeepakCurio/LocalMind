@@ -1,8 +1,9 @@
 package dev.localmind.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import dev.localmind.inference.EngineState
 import dev.localmind.ui.common.Divider
 import dev.localmind.ui.common.LMCard
 import dev.localmind.ui.common.MetaRow
@@ -38,12 +40,16 @@ fun SettingsScreen(
     onAutoWrite: (Boolean) -> Unit,
     onConfirmDelete: (Boolean) -> Unit,
     onConfirmShare: (Boolean) -> Unit,
-    onAllowNetwork: (Boolean) -> Unit,
+    onPatchApproval: (Boolean) -> Unit,
+    onNetwork: (Boolean) -> Unit,
+    onBrowserAutomation: (Boolean) -> Unit,
     onThinking: (Boolean) -> Unit,
-    onLiteMode: (Boolean) -> Unit,
-    onContextSize: (Int) -> Unit,
+    onContext: (Int) -> Unit,
+    onGpuLayers: (Int) -> Unit,
+    onUnverifiedModels: (Boolean) -> Unit,
     onExportAudit: () -> Unit,
     onClearAudit: () -> Unit,
+    onUnloadModel: () -> Unit,
     onWipe: () -> Unit,
 ) {
     Column(
@@ -55,18 +61,24 @@ fun SettingsScreen(
         Divider()
 
         Column(Modifier.padding(20.dp)) {
-            SectionLabel("AGENT")
+            SectionLabel("AGENT PERMISSIONS")
             LMCard {
                 Column {
                     ToggleRow(
-                        label = "File likhna apne aap",
-                        description = "Writes run without asking, with a 5 second undo",
+                        label = "Patch approval",
+                        description = "Every diff waits for your tap. Leave this on.",
+                        checked = state.settings.requirePatchApproval,
+                        onChange = onPatchApproval,
+                    )
+                    ToggleRow(
+                        label = "Auto-write (narrow)",
+                        description = "Only text files inside the workspace, under 64 KB, never .git or secrets",
                         checked = state.settings.allowAutoWrite,
                         onChange = onAutoWrite,
                     )
                     ToggleRow(
                         label = "Delete par poochho",
-                        description = "Every delete waits for a tap",
+                        description = "Deletes always ask, even in auto-write",
                         checked = state.settings.confirmDelete,
                         onChange = onConfirmDelete,
                     )
@@ -76,24 +88,24 @@ fun SettingsScreen(
                         checked = state.settings.confirmShare,
                         onChange = onConfirmShare,
                     )
-                    ToggleRow(
-                        label = "Thinking block",
-                        description = "Off gives answers about 3x faster",
-                        checked = state.settings.thinkingEnabled,
-                        onChange = onThinking,
-                    )
                 }
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionLabel("INTERNET")
+            SectionLabel("NETWORK")
             LMCard {
                 Column {
                     ToggleRow(
-                        label = "Search aur page padhna",
-                        description = "Off by default. Nothing leaves the phone while this is off",
+                        label = "Web research",
+                        description = "Search and read pages. Off by default; nothing leaves the phone while off",
                         checked = state.settings.allowNetwork,
-                        onChange = onAllowNetwork,
+                        onChange = onNetwork,
+                    )
+                    ToggleRow(
+                        label = "Browser automation",
+                        description = "A second, separate grant: lets the agent click and type on a live page",
+                        checked = state.settings.allowBrowserAutomation,
+                        onChange = onBrowserAutomation,
                     )
                 }
             }
@@ -102,26 +114,54 @@ fun SettingsScreen(
             SectionLabel("MODEL")
             LMCard {
                 Column {
+                    MetaRow(
+                        "Engine",
+                        when (state.engine.phase) {
+                            EngineState.Phase.UNLOADED -> "unloaded"
+                            EngineState.Phase.LOADING -> "loading"
+                            EngineState.Phase.READY -> "ready"
+                            EngineState.Phase.GENERATING -> "generating"
+                            EngineState.Phase.UNLOADING -> "unloading"
+                            EngineState.Phase.FAILED -> "failed"
+                        },
+                    )
+                    MetaRow("Load time", "${state.engine.loadDurationMs} ms")
                     ToggleRow(
-                        label = "Lite mode",
-                        description = "IQ4_XS + 2048 context when RAM is tight",
-                        checked = state.settings.liteMode,
-                        onChange = onLiteMode,
+                        label = "Thinking block",
+                        description = "Off is faster. Benchmark it before turning it on",
+                        checked = state.settings.thinkingEnabled,
+                        onChange = onThinking,
+                    )
+                    ToggleRow(
+                        label = "Accept unverified models",
+                        description = "Allow a download whose SHA-256 is not recorded. Off is safer",
+                        checked = state.settings.allowUnverifiedModels,
+                        onChange = onUnverifiedModels,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text("Context", style = LM.type.body, color = LM.colors.text)
                     Spacer(Modifier.height(6.dp))
                     Row {
-                        ContextChip("2048", state.settings.contextSize == 2048) { onContextSize(2048) }
+                        Chip("2048", state.settings.contextSize == 2048) { onContext(2048) }
                         Spacer(Modifier.width(8.dp))
-                        ContextChip("4096", state.settings.contextSize == 4096) { onContextSize(4096) }
+                        Chip("4096", state.settings.contextSize == 4096) { onContext(4096) }
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        "4096 is the ceiling on 8 GB. 8192 gets the app killed by the low-memory killer.",
+                        "2048 is the tested default. 4096 only after a benchmark on this phone.",
                         style = LM.type.caption,
                         color = LM.colors.text3,
                     )
+                    Spacer(Modifier.height(10.dp))
+                    Text("GPU layers: ${state.settings.gpuLayers}", style = LM.type.body, color = LM.colors.text)
+                    Spacer(Modifier.height(6.dp))
+                    Row {
+                        Chip("CPU (0)", state.settings.gpuLayers == 0) { onGpuLayers(0) }
+                        Spacer(Modifier.width(8.dp))
+                        Chip("All (99)", state.settings.gpuLayers == 99) { onGpuLayers(99) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SecondaryButton("Unload model", modifier = Modifier.fillMaxWidth(), onClick = onUnloadModel)
                 }
             }
 
@@ -133,22 +173,16 @@ fun SettingsScreen(
                     MetaRow("Storage", String.format(Locale.ENGLISH, "%.0f GB free", state.health.storageFreeGb))
                     MetaRow(
                         "Battery",
-                        "${state.health.batteryPercent}% · ${String.format(Locale.ENGLISH, "%.0f", state.health.batteryTempC)}°C" +
+                        "${state.health.batteryPercent}% · " +
+                            String.format(Locale.ENGLISH, "%.0f", state.health.batteryTempC) + "°C" +
                             if (state.health.charging) " · charging" else "",
                     )
                     MetaRow(
                         "Thermal",
-                        when (state.health.thermalStatus) {
-                            0 -> "cool"
-                            1, 2 -> "warm"
-                            3, 4 -> "hot, context will drop"
-                            else -> "critical"
-                        },
-                        tone = if (state.health.thermalStatus >= 3) LM.colors.waiting else null,
+                        state.health.thermalLabel,
+                        tone = if (state.health.thermalThrottle) LM.colors.waiting else null,
                     )
-                    if (state.health.powerSaver) {
-                        MetaRow("Battery saver", "on", tone = LM.colors.waiting)
-                    }
+                    if (state.health.lowRam) MetaRow("Low-RAM device", "yes", tone = LM.colors.waiting)
                 }
             }
 
@@ -163,55 +197,51 @@ fun SettingsScreen(
                             color = LM.colors.text2,
                         )
                     } else {
-                        val formatter = SimpleDateFormat("d MMM, HH:mm", Locale.ENGLISH)
-                        for (record in state.audit.take(10)) {
+                        val formatter = SimpleDateFormat("d MMM HH:mm", Locale.ENGLISH)
+                        for (record in state.audit.take(8)) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 6.dp),
+                                    .padding(vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(record.tool, style = LM.type.mono, color = LM.colors.text)
-                                    Text(
-                                        record.summary,
-                                        style = LM.type.caption,
-                                        color = LM.colors.text3,
-                                        maxLines = 1,
-                                    )
+                                    Text(record.summary, style = LM.type.caption, color = LM.colors.text3, maxLines = 1)
                                 }
-                                Text(
-                                    formatter.format(Date(record.at)),
-                                    style = LM.type.caption,
-                                    color = LM.colors.text3,
-                                )
+                                Text(formatter.format(Date(record.at)), style = LM.type.caption, color = LM.colors.text3)
                             }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    Row {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SecondaryButton("Export", modifier = Modifier.weight(1f), onClick = onExportAudit)
-                        Spacer(Modifier.width(8.dp))
                         SecondaryButton("Clear", modifier = Modifier.weight(1f), onClick = onClearAudit)
                     }
                     state.auditExport?.let {
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            it.take(400),
-                            style = LM.type.mono,
-                            color = LM.colors.text3,
-                            maxLines = 8,
-                        )
+                        Text(it.take(300), style = LM.type.mono, color = LM.colors.text3, maxLines = 8)
                     }
                 }
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionLabel("DATA")
-            SecondaryButton("Delete all data", modifier = Modifier.fillMaxWidth(), onClick = onWipe)
+            SectionLabel("DATA AND PRIVACY")
+            LMCard {
+                Column {
+                    Text(
+                        "Nothing is backed up. The chat database, audit log, memory, browser " +
+                            "session and models are excluded from cloud backup and device transfer.",
+                        style = LM.type.caption,
+                        color = LM.colors.text2,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            SecondaryButton("Delete all local data", modifier = Modifier.fillMaxWidth(), onClick = onWipe)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Conversations, memory, audit and trash are deleted. Downloaded models stay.",
+                "Conversations, memory, audit, trash and the browser session are deleted. Downloaded models stay.",
                 style = LM.type.caption,
                 color = LM.colors.text3,
             )
@@ -221,28 +251,23 @@ fun SettingsScreen(
                 Text(it, style = LM.type.caption, color = LM.colors.signal)
             }
 
-            Spacer(Modifier.height(28.dp))
-            Text(
-                "LocalMind 1.0.0 · on-device, no cloud",
-                style = LM.type.caption,
-                color = LM.colors.text3,
-            )
+            Spacer(Modifier.height(24.dp))
+            Text("LocalMind 1.1.0 · on-device · no cloud", style = LM.type.caption, color = LM.colors.text3)
         }
     }
 }
 
 @Composable
-private fun ContextChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         label,
         style = LM.type.caption,
         color = if (selected) LM.colors.signal else LM.colors.text2,
         modifier = Modifier
-            .padding(end = 8.dp)
             .clip(RoundedCornerShape(9.dp))
             .border(1.dp, if (selected) LM.colors.signal else LM.colors.line2, RoundedCornerShape(9.dp))
             .background(LM.colors.surface)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
     )
 }

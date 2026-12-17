@@ -6,7 +6,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Small accessors so tools read arguments without repeating null handling. */
+/** Argument accessors. Missing required arguments throw, and the orchestrator
+ *  turns that into a correction for the model rather than a silent default. */
 object Args {
 
     fun string(args: JsonObject, key: String, default: String? = null): String? =

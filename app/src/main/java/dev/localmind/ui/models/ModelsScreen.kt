@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.localmind.data.device.Fit
+import dev.localmind.data.device.ResourceManager
+import dev.localmind.data.model.Integrity
 import dev.localmind.data.model.ModelCatalog
+import dev.localmind.data.model.ModelEntry
 import dev.localmind.ui.common.Divider
 import dev.localmind.ui.common.LMCard
 import dev.localmind.ui.common.MetaRow
@@ -42,11 +42,14 @@ import java.util.Locale
 @Composable
 fun ModelsScreen(
     state: ModelsUiState,
-    onDownload: (dev.localmind.data.model.ModelEntry) -> Unit,
-    onCancel: (dev.localmind.data.model.ModelEntry) -> Unit,
+    onDownload: (ModelEntry, Boolean) -> Unit,
+    onCancel: (ModelEntry) -> Unit,
+    onVerify: (String) -> Unit,
     onActivate: (String) -> Unit,
     onDelete: (String) -> Unit,
     onImport: (Uri, String) -> Unit,
+    onUnload: () -> Unit,
+    onDismissUnverified: () -> Unit,
 ) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImport(uri, "imported-model.gguf")
@@ -59,8 +62,11 @@ fun ModelsScreen(
     ) {
         ScreenTitle(
             title = "Models",
-            subtitle = String.format(Locale.ENGLISH, "%.0f GB free · %d MB RAM free",
-                state.freeStorageGb, state.freeMemoryMb),
+            subtitle = String.format(
+                Locale.ENGLISH,
+                "%.0f GB free · %d MB RAM · %s",
+                state.freeStorageGb, state.freeMemoryMb, state.profile.label,
+            ),
         )
         Divider()
 
@@ -71,7 +77,7 @@ fun ModelsScreen(
                         Text("Engine not built", style = LM.type.heading, color = LM.colors.danger)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "This APK was built without llama.cpp, so no model can load. Run " +
+                            "This APK has no llama.cpp, so no model can load. Run " +
                                 "scripts/fetch-llama-cpp.sh and rebuild.",
                             style = LM.type.caption,
                             color = LM.colors.text2,
@@ -81,67 +87,103 @@ fun ModelsScreen(
                 Spacer(Modifier.height(14.dp))
             }
 
+            state.needsUnverifiedConfirm?.let { entry ->
+                LMCard {
+                    Column {
+                        Text("No checksum for this model", style = LM.type.heading, color = LM.colors.waiting)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "${entry.label} has no recorded SHA-256, so the download cannot be " +
+                                "verified against a known-good artifact. Continue anyway?",
+                            style = LM.type.caption,
+                            color = LM.colors.text2,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryButton("Download unverified", modifier = Modifier.weight(1f)) {
+                                onDownload(entry, true)
+                            }
+                            SecondaryButton("Cancel", modifier = Modifier.weight(1f), onClick = onDismissUnverified)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            SectionLabel("CATALOG")
+            for (card in state.cards) {
+                ModelCardView(card, onDownload, onCancel, onVerify, onActivate, onDelete)
+                Spacer(Modifier.height(8.dp))
+            }
+
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton("Apna GGUF import karo", modifier = Modifier.fillMaxWidth()) { picker.launch(arrayOf("*/*")) }
+
+            Spacer(Modifier.height(18.dp))
             SectionLabel("INSTALLED")
             if (state.installed.isEmpty()) {
                 Text(
-                    "Koi model nahi. Download karo ya apna GGUF import karo.",
+                    "Koi model install nahi hai. Catalog se download karo ya apna GGUF import karo.",
                     style = LM.type.body,
                     color = LM.colors.text2,
                 )
             } else {
                 for (model in state.installed) {
-                    InstalledRow(
-                        name = model.name,
-                        detail = String.format(Locale.ENGLISH, "%s · %.2f GB", model.quant, model.sizeGb),
-                        active = state.activeModel == model.name,
-                        loading = state.loadingModel && state.activeModel == model.name,
-                        onActivate = { onActivate(model.name) },
-                        onDelete = { onDelete(model.name) },
-                    )
+                    LMCard {
+                        Column {
+                            Text(model.name, style = LM.type.body, color = LM.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                String.format(Locale.ENGLISH, "%s · %.2f GB · %s", model.quant, model.sizeGb, model.integrity.name.lowercase()),
+                                style = LM.type.caption,
+                                color = when (model.integrity) {
+                                    Integrity.VERIFIED -> LM.colors.signal
+                                    Integrity.MISMATCH -> LM.colors.danger
+                                    else -> LM.colors.text3
+                                },
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PrimaryButton("Load", modifier = Modifier.weight(1f), enabled = !state.loadingModel) {
+                                    onActivate(model.name)
+                                }
+                                SecondaryButton("Verify", modifier = Modifier.weight(1f)) { onVerify(model.name) }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SecondaryButton("Unload", modifier = Modifier.weight(1f), onClick = onUnload)
+                                SecondaryButton("Delete", modifier = Modifier.weight(1f)) { onDelete(model.name) }
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                 }
             }
 
             Spacer(Modifier.height(18.dp))
-            SectionLabel("DISCOVER")
-            for (card in state.cards) {
-                ModelDownloadCard(
-                    card = card,
-                    onDownload = { onDownload(card.entry) },
-                    onCancel = { onCancel(card.entry) },
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-
-            Spacer(Modifier.height(18.dp))
-            SecondaryButton(
-                "Apna GGUF import karo",
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { picker.launch(arrayOf("*/*")) },
-            )
-
-            Spacer(Modifier.height(22.dp))
-            SectionLabel("QUANT LADDER")
+            SectionLabel("CONTEXT AND QUANT LADDER")
             LMCard {
                 Column {
+                    MetaRow("Context", "${state.contextSize} tokens")
+                    MetaRow("Simultaneous models", "1")
+                    Spacer(Modifier.height(6.dp))
                     for (row in ModelCatalog.quantLadder) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 5.dp),
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 row.quant,
                                 style = LM.type.mono,
-                                color = if (row.fit == Fit.BEST) LM.colors.signal else LM.colors.text,
-                                modifier = Modifier.width(74.dp),
+                                color = if (row.fit == dev.localmind.data.model.Fit.BEST) LM.colors.signal else LM.colors.text,
+                                modifier = Modifier.weight(0.35f),
                             )
                             Text(
                                 String.format(Locale.ENGLISH, "%.2f GB", row.sizeGb),
                                 style = LM.type.caption,
                                 color = LM.colors.text3,
-                                modifier = Modifier.width(66.dp),
+                                modifier = Modifier.weight(0.25f),
                             )
                             Text(
                                 row.advice,
@@ -149,20 +191,17 @@ fun ModelsScreen(
                                 color = LM.colors.text2,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(0.9f),
                             )
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-            if (state.threadPlan.isNotBlank()) {
-                Text(state.threadPlan, style = LM.type.caption, color = LM.colors.text3)
-            }
-            (state.message ?: state.error)?.let { message ->
+            (state.message ?: state.error)?.let {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    message,
+                    it,
                     style = LM.type.caption,
                     color = if (state.error != null) LM.colors.danger else LM.colors.signal,
                 )
@@ -172,61 +211,13 @@ fun ModelsScreen(
 }
 
 @Composable
-private fun InstalledRow(
-    name: String,
-    detail: String,
-    active: Boolean,
-    loading: Boolean,
-    onActivate: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, if (active) LM.colors.signal else LM.colors.line, RoundedCornerShape(12.dp))
-            .background(LM.colors.surface)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(name, style = LM.type.body, color = LM.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = LM.type.caption, color = LM.colors.text3)
-        }
-        if (active) {
-            Text(
-                if (loading) "loading" else "active",
-                style = LM.type.caption,
-                color = LM.colors.signal,
-            )
-        } else {
-            Text(
-                "Load",
-                style = LM.type.caption,
-                color = LM.colors.text2,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onActivate() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-        }
-        Text(
-            "Delete",
-            style = LM.type.caption,
-            color = LM.colors.danger,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { onDelete() }
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-        )
-    }
-}
-
-@Composable
-private fun ModelDownloadCard(
-    card: ModelCard,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
+private fun ModelCardView(
+    card: ModelCardState,
+    onDownload: (ModelEntry, Boolean) -> Unit,
+    onCancel: (ModelEntry) -> Unit,
+    onVerify: (String) -> Unit,
+    onActivate: (String) -> Unit,
+    onDelete: (String) -> Unit,
 ) {
     LMCard {
         Column {
@@ -234,7 +225,7 @@ private fun ModelDownloadCard(
                 Column(Modifier.weight(1f)) {
                     Text(card.entry.label, style = LM.type.heading, color = LM.colors.text)
                     Text(
-                        String.format(Locale.ENGLISH, "%s · %.2f GB", card.entry.quant, card.entry.sizeBytes / 1073741824.0),
+                        String.format(Locale.ENGLISH, "%s · %.2f GB · %s", card.entry.quant, card.entry.sizeGb, card.entry.role.name.lowercase()),
                         style = LM.type.caption,
                         color = LM.colors.text3,
                     )
@@ -242,21 +233,34 @@ private fun ModelDownloadCard(
                 Text(
                     when {
                         card.downloading -> String.format(Locale.ENGLISH, "%.0f%%", card.progress * 100)
-                        card.installed -> "installed"
-                        card.fit == Fit.WILL_NOT_FIT -> "too big"
-                        card.fit == Fit.TIGHT -> "tight"
+                        card.installed -> card.integrity?.name?.lowercase() ?: "installed"
+                        !card.entry.checksumKnown -> "no checksum"
                         else -> ""
                     },
                     style = LM.type.caption,
                     color = when {
                         card.downloading -> LM.colors.waiting
-                        card.fit == Fit.WILL_NOT_FIT -> LM.colors.danger
+                        card.integrity == Integrity.MISMATCH -> LM.colors.danger
+                        !card.entry.checksumKnown -> LM.colors.waiting
                         else -> LM.colors.text3
                     },
                 )
             }
             Spacer(Modifier.height(6.dp))
             Text(card.entry.notes, style = LM.type.caption, color = LM.colors.text2)
+
+            card.budget?.let { budget ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Estimated peak ${budget.totalMb} MB (weights ${budget.weightsMb} + kv ${budget.kvCacheMb} + compute ${budget.computeMb} + app ${budget.appMb}) · free ${budget.availableMb} MB",
+                    style = LM.type.caption,
+                    color = when (budget.verdict) {
+                        ResourceManager.Verdict.WONT_FIT -> LM.colors.danger
+                        ResourceManager.Verdict.TIGHT -> LM.colors.waiting
+                        else -> LM.colors.text3
+                    },
+                )
+            }
 
             if (card.downloading) {
                 Spacer(Modifier.height(10.dp))
@@ -277,10 +281,10 @@ private fun ModelDownloadCard(
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        String.format(Locale.ENGLISH, "%.1f MB/s · %.0f MB of %.0f MB",
-                            card.speedBytesPerSecond / 1048576.0,
-                            card.downloadedBytes / 1048576.0,
-                            card.entry.sizeBytes / 1048576.0),
+                        String.format(
+                            Locale.ENGLISH, "%.1f MB/s · %.0f MB of %.0f MB",
+                            card.speed / 1048576.0, card.bytes / 1048576.0, card.entry.sizeBytes / 1048576.0,
+                        ),
                         style = LM.type.caption,
                         color = LM.colors.text3,
                         modifier = Modifier.weight(1f),
@@ -291,7 +295,7 @@ private fun ModelDownloadCard(
                         color = LM.colors.danger,
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { onCancel() }
+                            .clickable { onCancel(card.entry) }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
@@ -299,9 +303,15 @@ private fun ModelDownloadCard(
                 Spacer(Modifier.height(10.dp))
                 PrimaryButton(
                     "Model download karo",
-                    enabled = card.fit != Fit.WILL_NOT_FIT,
-                    onClick = onDownload,
+                    enabled = card.budget?.verdict != ResourceManager.Verdict.WONT_FIT,
+                    onClick = { onDownload(card.entry, false) },
                 )
+            } else {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("Load", modifier = Modifier.weight(1f)) { onActivate(card.entry.fileName) }
+                    SecondaryButton("Delete", modifier = Modifier.weight(1f)) { onDelete(card.entry.fileName) }
+                }
             }
         }
     }

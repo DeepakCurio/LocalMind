@@ -1,103 +1,136 @@
 # Tools
 
-Every tool is a typed object: a name, a one-line description, a JSON schema for
-its arguments, a policy tier and a `run` function. The model sees the name,
-description and schema in its system prompt (`ToolPrompt`), and calls one by
-emitting:
+Each tool declares a stable name, version, JSON schema, permission tier, timeout
+and argument-size limit. The model sees name + description + schema in the system
+prompt; it calls one by emitting:
 
 ```xml
-<tool_call>{"name": "fs_read", "arguments": {"path": "notes/q3.md"}}</tool_call>
+<tool_call>{"name": "fs_read", "arguments": {"path": "app/Main.kt", "start_line": 40, "end_line": 80}}</tool_call>
 ```
 
-`ChatStreamParser` turns that back into a `Chunk.ToolCall`. Name matching is
-forgiving: `fs.read`, `fs-read` and `fs_read` are the same tool.
+Before anything runs, `ToolCallValidator` checks the arguments against the
+schema: unknown keys, missing required keys, wrong JSON types, out-of-range
+numbers, enum violations and oversized payloads are all rejected. A rejection
+goes back to the model as a correction, never to the user as a crash.
 
-## Tiers
+Name matching is forgiving: `fs.read`, `fs-read` and `fs_read` are one tool.
 
-| Tier | Behaviour |
-|---|---|
-| `AUTO` | runs immediately |
-| `AUTO_WITH_UNDO` | runs immediately, previous bytes kept for a 5 s undo |
-| `PREVIEW` | a diff is shown; nothing is written until you tap Apply |
-| `CONFIRM` | asks every time, unless you switch the question off in Settings |
-| `BLOCKED` | never runs, at any setting |
+## Project
 
-## The registry
+### `project_info()` — auto read
+Detects languages, build files, entry points and file counts with a bounded walk
+(ignore rules for `build/`, `.gradle`, `node_modules`, `dist`, `.git`, secrets).
 
-### `fs_list(path)` — auto
-Folder contents with sizes. Empty string means the workspace root.
+### `symbol_search(query)` — auto read
+Regex per language for Kotlin, Java, Python, JS/TS, Rust, Go. Returns
+`path:line kind name`. The model reads the file afterwards to confirm.
 
-### `fs_read(path, max_bytes=200000)` — auto
-Text, and PDF through PDFBox. Binary files are refused with an explanation
-rather than dumped as replacement characters: a 4B model will hallucinate a
-summary of mojibake and the user will believe it.
+### `dependency_inspect()` — auto read
+Reads the build files and lists declared dependencies.
 
-### `fs_write(path, content, mode=write)` — auto + undo
-Creates parents, overwrites or appends. The previous bytes are recorded in
-`UndoStore` before the write, so "Undo" restores the file rather than deleting
-it.
+## Files
 
-### `fs_delete(path)` — confirm
-Copies the bytes to `filesDir/trash/<id>/payload`, writes `meta.json`, then
-deletes. Recoverable for 30 days; purged on app start after that.
+### `fs_list(path)` — auto read
+### `fs_read(path, start_line?, end_line?, max_bytes?)` — auto read
+Line ranges matter: a 4,000-line file should cost 80 lines of context, not 4,000.
+PDFs are extracted; binary files are refused with an explanation instead of being
+dumped as replacement characters.
 
-### `fs_share(path)` — confirm
-Copies into the cache, then opens the system share sheet through a FileProvider.
-Nothing is sent by the app itself.
+### `fs_write(path, content)` — approval write
+Whole-file create/overwrite through `AtomicFileWriter`: temp file, digest check,
+rename, verify by re-read, previous bytes kept for undo.
 
-### `fs_search(query, root="")` — auto
-Walks names and file contents, capped at 400 files and depth 6, and says so when
-it hits the cap.
+### `fs_delete(path)` — high risk
+Copies to `filesDir/trash/<id>/payload` + `meta.json`, then deletes. Recoverable
+30 days. `.git` is refused.
 
-### `web_search(query)` — auto
-DuckDuckGo's HTML endpoint (configurable in `AppSettings.searchEndpoint`),
-parsed with jsoup. Six results, title + URL + snippet.
+### `fs_share(path)` — high risk
+Copies into the cache, then opens the system share sheet through FileProvider.
 
-### `web_open(url, max_chars=8000)` — auto
-Fetches, then `Readability` strips scripts, nav, footers and forms and keeps the
-densest prose subtree. Blocks localhost, link-local and private ranges so a page
-cannot probe your network.
+### `fs_search(query, root?)` — auto read
+Names and contents, capped at 400 files and depth 6, and says when it hit the cap.
 
-### `web_screenshot(url)` — auto
-Renders off-screen in a WebView and saves a PNG to the cache for the vision
-model. Needs the `mmproj` projector installed.
+## Patches
 
-### `code_apply(path, diff)` — preview
-Unified diff on a single file. Matching is exact, then whitespace-insensitive,
-then trimmed, because a 4B model's context lines drift. Hunk counts in `@@`
-headers are ignored in favour of the `+`/`-`/space prefixes. Anything that cannot
-be placed exactly is refused — a half-applied patch is worse than a rejected
-one.
+### `patch_preview(path, diff)` — preview
+Parses a unified diff strictly, checks the path, records the base file hash, and
+returns a proposal id plus a rendered diff. **Writes nothing.**
 
-### `code_run(cmd)` — confirm
-Hands the command to Termux via `com.termux.RUN_COMMAND`. The app never executes
-anything itself; without Termux this returns a message saying so.
+### `patch_apply(proposal_id)` — approval write
+Requires a one-time token issued after the user approved *that* proposal. Re-reads
+the file, compares the hash with the preview, applies atomically, re-reads and
+verifies, records rollback bytes. A changed file means a refused apply.
 
-### `memory_save(key, value)` / `memory_recall(query)` — auto
-Facts that survive a conversation, injected into the system prompt as a short
-list. `memory_recall` also searches indexed document chunks with BM25.
+### `undo_patch()` — approval write
+Restores the previous contents of the last write.
 
-## Writing a new tool
+## Git (read-only)
+
+### `git_status()` — auto read
+Branch, HEAD, added/modified/deleted versus the HEAD tree. Reads `.git` directly:
+refs, `packed-refs`, loose objects (zlib). If the repository is packed it says so
+in a `degraded` note instead of claiming a clean tree.
+
+### `git_diff(path)` — auto read
+Unified diff of one file against HEAD, with a line-level LCS diff.
+
+### `git_log(limit)` — auto read
+Recent commits with sha, author and first message line.
+
+## Execution
+
+### `build_project(command?)` / `run_tests(command?)` / `lint_project(command?)` — confirm execution
+Map the project type to a default command (`./gradlew assembleDebug`,
+`npm test`, `cargo test`, `go test ./...`, `python -m pytest`), then run it
+through a backend:
+
+- **Termux**: `RUN_COMMAND` with a `PendingIntent` broadcast; waits for the real
+  exit code, stdout and stderr, with the job's timeout. Refuses and explains when
+  Termux is missing or `allow-external-apps` is off.
+- **Local**: `grep`, `find`, `count-lines`, `tree` implemented in Kotlin. No shell.
+
+No backend → `UNAVAILABLE`. Never "passed".
+
+### `test_result_read()` — auto read
+Reads the last job result that actually exists.
+
+## Web (network toggle required)
+
+### `web_search(query)` — network read
+### `web_open(url, max_chars?)` — network read
+### `web_find_in_page(url, pattern)` — network read
+### `web_fetch_document(url)` — network read
+### `docs_search(query, domain)` — network read
+
+Every response carries source URL and retrieval time. SSRF checks on every hop,
+address pinning, size and content-type limits.
+
+## Memory
+
+### `memory_save(key, value)` — auto read
+### `memory_recall(query)` — auto read
+Facts across sessions, plus BM25 over indexed document chunks.
+
+## Writing a tool
 
 ```kotlin
-class MyTool(private val dep: Something) : Tool {
-    override val tier = Tier.AUTO
+class MyTool(private val dep: Dep) : Tool {
+    override val tier = Tier.AUTO_READ
+    override val timeoutMs = 20_000L
     override val spec = ToolSpec(
         name = "my_tool",
         description = "One line the model can act on. Say what it returns.",
         schemaJson = Schema.obj(
-            "path" to Schema.str("Relative to the approved root"),
+            "path" to Schema.str("Relative to the workspace root"),
             required = listOf("path"),
         ),
     )
     override suspend fun run(args: JsonObject): ToolResult {
         val path = Args.requiredString(args, "path")
-        return ToolResult(ok = true, summary = "one line for the card", content = "text for the model")
+        return ToolResult(true, "one line for the card", "text for the model")
     }
 }
 ```
 
-Then register it in `AppContainer.registry`. Keep descriptions short — they come
-out of the 4096-token budget — and throw `ToolUnavailableException` when a
-permission is missing; the loop turns that into a message for the model instead
-of a crash.
+Register it in `AppContainer.registry` and add it to the appropriate set in
+`TaskPlanner` so it is only offered for the tasks that need it.

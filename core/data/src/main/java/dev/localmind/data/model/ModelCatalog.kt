@@ -1,12 +1,17 @@
 package dev.localmind.data.model
 
 /**
- * What the Models screen offers.
+ * The model catalog. One recommended model, one optional larger one, and
+ * nothing else until a model has been benchmarked on a real device.
  *
- * Sizes and quant names come from the blueprint's ladder. The Hugging Face
- * paths point at the repos the blueprint names — if a file name has changed
- * upstream, edit it here or paste a direct URL in Models → Import. Nothing
- * else in the app hardcodes a model.
+ * Rule from the blueprint: do not ship a large catalog before one model is
+ * stable, and do not recommend a refusal-abliterated (Heretic) build — it is
+ * not a mobile optimisation and it does not make an agent more accurate.
+ *
+ * `sha256` is null wherever the exact artifact has not been verified by hand.
+ * A null checksum is never treated as "fine": [ModelStore] requires an explicit
+ * user confirmation for an unverified artifact and the Models screen says so.
+ * `scripts/verify-model.sh` prints the digest to pin here.
  */
 data class ModelEntry(
     val id: String,
@@ -14,12 +19,35 @@ data class ModelEntry(
     val fileName: String,
     val sizeBytes: Long,
     val quant: String,
-    /** Either "owner/repo" (Hugging Face) or a full https URL. */
-    val source: String,
+    /** Hugging Face `owner/repo`, used to build the download URL. */
+    val sourceRepo: String,
+    /** Set instead of [sourceRepo] when the file is served from somewhere else. */
+    val directUrl: String? = null,
+    /** Lowercase hex SHA-256 of the exact file, or null if not yet verified. */
+    val sha256: String? = null,
+    val license: String,
+    /** Expected `general.architecture` inside the GGUF. */
+    val architecture: String,
+    val role: Role,
     val notes: String,
-    val recommended: Boolean = false,
-    val vision: Boolean = false,
-)
+) {
+    val sizeGb: Double get() = sizeBytes / 1024.0 / 1024.0 / 1024.0
+    val checksumKnown: Boolean get() = sha256 != null
+
+    val downloadUrl: String
+        get() = directUrl ?: "https://huggingface.co/$sourceRepo/resolve/main/$fileName?download=true"
+}
+
+enum class Role {
+    /** The one model this release supports. */
+    RECOMMENDED,
+
+    /** Allowed, requires more RAM, never the default. */
+    OPTIONAL,
+
+    /** Benchmark only. Not offered for download in the app. */
+    EXPERIMENTAL,
+}
 
 data class QuantRow(
     val quant: String,
@@ -32,65 +60,56 @@ enum class Fit { FITS, BEST, TIGHT, TOO_BIG }
 
 object ModelCatalog {
 
-    val entries: List<ModelEntry> = listOf(
+    /**
+     * Primary model. 2B instead of 4B: on an 8 GB phone a 4B model leaves no
+     * room for the browser, a build job and the app at the same time, and the
+     * blueprint's acceptance bar is "does not OOM on the target device".
+     */
+    val primary = ModelEntry(
+        id = "qwen35-2b-instruct-q4km",
+        label = "Qwen3.5-2B Instruct",
+        fileName = "Qwen3.5-2B-Instruct-Q4_K_M.gguf",
+        sizeBytes = 1_300L * 1024 * 1024,
+        quant = "Q4_K_M",
+        sourceRepo = "Qwen/Qwen3.5-2B-GGUF",
+        sha256 = null,
+        license = "Apache-2.0 (verify on the model card)",
+        architecture = "qwen3",
+        role = Role.RECOMMENDED,
+        notes = "Main local agent. ~1.3 GB. General instruction model: plans, explains, " +
+            "selects tools and writes small patches. Not a top-tier autonomous engineer.",
+    )
+
+    val optional = listOf(
         ModelEntry(
-            id = "qwen35-4b-heretic-q4km",
-            label = "Qwen3.5-4B Heretic",
-            fileName = "Qwen3.5-4B-Heretic-Q4_K_M.gguf",
-            sizeBytes = 2_847L * 1024 * 1024,
+            id = "qwen35-4b-instruct-q4km",
+            label = "Qwen3.5-4B Instruct",
+            fileName = "Qwen3.5-4B-Instruct-Q4_K_M.gguf",
+            sizeBytes = 2_780L * 1024 * 1024,
             quant = "Q4_K_M",
-            source = "darrellbest/Qwen3.5-4B-Heretic-GGUF",
-            notes = "Default. 6/100 refusals at KL 0.022 — the balance point, not the floor.",
-            recommended = true,
-        ),
-        ModelEntry(
-            id = "qwen35-4b-heretic-iq4xs",
-            label = "Qwen3.5-4B Heretic Lite",
-            fileName = "Qwen3.5-4B-Heretic-IQ4_XS.gguf",
-            sizeBytes = 2_450L * 1024 * 1024,
-            quant = "IQ4_XS",
-            source = "darrellbest/Qwen3.5-4B-Heretic-GGUF",
-            notes = "Lite mode. ~400 MB smaller, about 2% quality loss. Use when RAM is tight.",
-        ),
-        ModelEntry(
-            id = "qwen35-4b-heretic-q5km",
-            label = "Qwen3.5-4B Heretic Q5",
-            fileName = "Qwen3.5-4B-Heretic-Q5_K_M.gguf",
-            sizeBytes = 3_200L * 1024 * 1024,
-            quant = "Q5_K_M",
-            source = "darrellbest/Qwen3.5-4B-Heretic-GGUF",
-            notes = "Better reasoning, slower. Only with other apps closed.",
-        ),
-        ModelEntry(
-            id = "qwen35-vision-mmproj",
-            label = "Vision projector",
-            fileName = "mmproj-Q8_0.gguf",
-            sizeBytes = 350L * 1024 * 1024,
-            quant = "Q8_0",
-            source = "darrellbest/Qwen3.5-4B-Heretic-GGUF",
-            notes = "Reads images and screenshots. Loaded only while an image is attached.",
-            vision = true,
+            sourceRepo = "Qwen/Qwen3.5-4B-GGUF",
+            sha256 = null,
+            license = "Apache-2.0 (verify on the model card)",
+            architecture = "qwen3",
+            role = Role.OPTIONAL,
+            notes = "Better reasoning, ~2.8 GB. Only on 8 GB+ with the browser closed and " +
+                "context at 2048. Not the default.",
         ),
     )
 
-    val quantLadder: List<QuantRow> = listOf(
-        QuantRow("Q2_K", 1.9, Fit.FITS, "Emergency only — quality falls off a cliff"),
-        QuantRow("Q3_K_M", 2.4, Fit.FITS, "Only if almost no RAM is free"),
-        QuantRow("IQ4_XS", 2.45, Fit.FITS, "Lite mode"),
-        QuantRow("Q4_K_S", 2.56, Fit.FITS, "Faster variant of Q4_K_M"),
-        QuantRow("Q4_K_M", 2.78, Fit.BEST, "Default — keep this"),
-        QuantRow("Q5_K_M", 3.2, Fit.TIGHT, "Close a few apps first"),
-        QuantRow("Q6_K", 3.6, Fit.TIGHT, "Not recommended"),
-        QuantRow("Q8_0", 4.6, Fit.TOO_BIG, "Too big for 8 GB"),
-        QuantRow("F16", 8.5, Fit.TOO_BIG, "PC only"),
+    /** Shown in the Models screen as the quant ladder, for context. */
+    val quantLadder = listOf(
+        QuantRow("Q2_K", 0.9, Fit.FITS, "Emergency only — quality falls off"),
+        QuantRow("IQ4_XS", 1.15, Fit.FITS, "Lite mode for a 6 GB phone"),
+        QuantRow("Q4_K_S", 1.25, Fit.FITS, "Faster variant of Q4_K_M"),
+        QuantRow("Q4_K_M", 1.30, Fit.BEST, "Default — keep this"),
+        QuantRow("Q5_K_M", 1.50, Fit.TIGHT, "Only with other apps closed"),
+        QuantRow("Q8_0", 2.10, Fit.TOO_BIG, "Too big for a 6 GB phone"),
     )
 
-    fun downloadUrl(entry: ModelEntry): String =
-        if (entry.source.startsWith("http")) {
-            entry.source
-        } else {
-            "https://huggingface.co/${entry.source}/resolve/main/${entry.fileName}?download=true"
-        }
+    fun all(): List<ModelEntry> = listOf(primary) + optional
 
-    fun byId(id: String): ModelEntry? = entries.firstOrNull { it.id == id }
+    fun byId(id: String): ModelEntry? = all().firstOrNull { it.id == id }
+
+    fun byFileName(fileName: String): ModelEntry? = all().firstOrNull { it.fileName == fileName }
 }

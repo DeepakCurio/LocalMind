@@ -17,8 +17,14 @@ class LocalMindApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch {
-            // Trash is recoverable for 30 days; after that the bytes go.
+            // Housekeeping only: nothing here touches the model.
             runCatching { container.trash.purgeOlderThan(30) }
+            runCatching { container.models.cleanPartials() }
         }
+    }
+
+    override fun onTerminate() {
+        container.engine.shutdown()
+        super.onTerminate()
     }
 }
