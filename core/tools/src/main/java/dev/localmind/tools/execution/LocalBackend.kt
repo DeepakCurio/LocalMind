@@ -14,6 +14,7 @@ import dev.localmind.tools.project.ProjectIndexer
 class LocalBackend(
     private val files: FileStore,
     private val indexer: ProjectIndexer,
+    private val cancellations: CancellationRegistry,
 ) : ExecutionBackend {
 
     override val name: String = "local"
@@ -22,6 +23,20 @@ class LocalBackend(
 
     override suspend fun run(job: ExecutionJob): ExecutionResult {
         val started = System.currentTimeMillis()
+        if (cancellations.isCancelled(job.id)) {
+            return ExecutionResult(
+                jobId = job.id,
+                state = JobState.CANCELLED,
+                exitCode = null,
+                stdout = "",
+                stderr = "Cancelled before it started.",
+                timedOut = false,
+                cancelled = true,
+                backend = name,
+                durationMs = 0,
+                command = job.command,
+            )
+        }
         val task = job.command.firstOrNull() ?: return unavailable(job, "No task given")
 
         return when (task) {

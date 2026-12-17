@@ -2,6 +2,7 @@ package dev.localmind.ui.browser
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,13 +39,21 @@ import dev.localmind.ui.common.ScreenTitle
 import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.SectionLabel
 import dev.localmind.ui.theme.LM
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+
+data class PendingBrowserAction(
+    val elementId: String,
+    val label: String,
+    val reason: String,
+)
 
 data class BrowserUiState(
     val url: String = "",
@@ -56,12 +65,15 @@ data class BrowserUiState(
     val page: BrowserController.PageState? = null,
     val message: String? = null,
     val error: String? = null,
+    val pendingAction: PendingBrowserAction? = null,
 )
 
 class BrowserViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _state = MutableStateFlow(BrowserUiState())
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
+
+    private var approvalGate: CompletableDeferred<Boolean>? = null
 
     init {
         viewModelScope.launch {
@@ -114,16 +126,48 @@ class BrowserViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val element = _state.value.page?.elements?.firstOrNull { it.id == elementId }
             val requirement = BrowserActionPolicy.requirement(BrowserActionPolicy.Action.CLICK, element)
-            if (requirement != BrowserActionPolicy.Requirement.ALLOWED) {
-                _state.update {
-                    it.copy(message = "${BrowserActionPolicy.reason(BrowserActionPolicy.Action.CLICK)} Needs your tap in the page.")
+
+            when (requirement) {
+                BrowserActionPolicy.Requirement.BLOCKED -> {
+                    _state.update { it.copy(error = "That element cannot be clicked by the agent.") }
+                    return@launch
                 }
-                return@launch
+
+                BrowserActionPolicy.Requirement.USER_CONFIRMATION -> {
+                    // The gate is a real suspension, not a message: nothing
+                    // happens on the page until the user answers.
+                    val gate = CompletableDeferred<Boolean>()
+                    approvalGate = gate
+                    _state.update {
+                        it.copy(
+                            pendingAction = PendingBrowserAction(
+                                elementId = elementId,
+                                label = element?.label ?: elementId,
+                                reason = BrowserActionPolicy.reason(BrowserActionPolicy.Action.CLICK),
+                            ),
+                        )
+                    }
+                    val allowed = withTimeoutOrNull(90_000) { gate.await() } ?: false
+                    approvalGate = null
+                    _state.update { s -> s.copy(pendingAction = null) }
+                    if (!allowed) {
+                        _state.update { s -> s.copy(message = "You declined that click.") }
+                        return@launch
+                    }
+                }
+
+                BrowserActionPolicy.Requirement.ALLOWED -> Unit
             }
+
             container.webController.click(elementId)
-                .onSuccess { page -> _state.update { it.copy(page = page) } }
-                .onFailure { _state.update { s -> s.copy(error = it.message) } }
+                .onSuccess { page -> _state.update { s -> s.copy(page = page, message = null) } }
+                .onFailure { e -> _state.update { s -> s.copy(error = e.message) } }
         }
+    }
+
+    fun answerApproval(allow: Boolean) {
+        approvalGate?.complete(allow)
+        _state.update { it.copy(pendingAction = null) }
     }
 
     fun addToChat() {
@@ -167,6 +211,7 @@ fun BrowserScreen(
     onClick: (String) -> Unit,
     onAddToChat: () -> Unit,
     onClosePage: () -> Unit,
+    onApproval: (Boolean) -> Unit,
 ) {
     Column(
         Modifier
@@ -289,21 +334,42 @@ fun BrowserScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    if (!element.sensitive) {
-                                        Text(
-                                            "click",
-                                            style = LM.type.caption,
-                                            color = LM.colors.signal,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                                        )
-                                    }
+                                    Text(
+                                        if (element.sensitive) "needs approval" else "click",
+                                        style = LM.type.caption,
+                                        color = if (element.sensitive) LM.colors.waiting else LM.colors.signal,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { onClick(element.id) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
                                 }
                             }
                         }
                         Spacer(Modifier.height(10.dp))
                         SecondaryButton("Close page", modifier = Modifier.fillMaxWidth(), onClick = onClosePage)
+                    }
+                }
+            }
+
+            state.pendingAction?.let { pending ->
+                Spacer(Modifier.height(12.dp))
+                LMCard {
+                    Column {
+                        Text(pending.reason, style = LM.type.heading, color = LM.colors.text)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "${pending.elementId} · ${pending.label}",
+                            style = LM.type.caption,
+                            color = LM.colors.text3,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryButton("Allow once", modifier = Modifier.weight(1f)) { onApproval(true) }
+                            SecondaryButton("Rehne do", modifier = Modifier.weight(1f)) { onApproval(false) }
+                        }
                     }
                 }
             }

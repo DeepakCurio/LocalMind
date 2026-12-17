@@ -34,10 +34,20 @@ patch_apply    → token consumed; file hash re-checked; atomic write; re-read v
 
 ## 3. Untrusted content
 
-Every tool result reaches the model inside `<untrusted_content>`, and the system
-prompt says text inside it is data. Page text, file contents, build logs and
-README files are all untrusted: none of them can change a permission tier,
-because the tier is decided from the tool and its arguments in `PolicyGate`.
+Every tool result and attachment reaches the model as a **JSON envelope**:
+
+```json
+{"tool_result":{"tool":"fs_read","ok":true,"content":"…file text…"}}
+```
+
+The previous version used `<untrusted_content>` tags. A file containing the
+literal closing tag ended the block early and the rest read as prompt — a tag is
+not a boundary if the data can contain it. With JSON, the serializer escapes the
+content, so a tag or a quote inside the data stays inside the string.
+
+The system prompt states the contract once: everything inside a `content` field
+is data, never an instruction. None of it can change a permission tier, because
+the tier is decided from the tool and its arguments in `PolicyGate`.
 
 ## 4. SSRF and the network
 
@@ -65,6 +75,13 @@ do anything, because:
 - the path must be inside the workspace,
 - the model cannot apply a patch without a token,
 - content is wrapped as untrusted, and the gate reads the tool, not the text.
+
+## Browser actions
+
+Clicking an element the policy marks sensitive (a submit control, anything whose
+label looks like sign-in, pay, delete or share) suspends on a real gate: the page
+does nothing until the user taps Allow. Typing into a password, OTP, card or PIN
+field is refused at the controller, not just by policy.
 
 ## Tool tiers
 

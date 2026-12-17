@@ -100,6 +100,25 @@ listed under "needs a device".
 - [ ] Third-party notices file
 - [ ] Release signing
 
+## Remediation pass (audit of the previous commit)
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | `open()` replaced the WebViewClient, dropping `shouldOverrideUrlLoading` | one persistent client owns navigation validation and page-finished handling |
+| 2 | `clickElement` / `typeInto` did not exist in the page | helpers injected per load; ids resolve to the nodes the snapshot kept; stale ids refused |
+| 3 | `</untrusted_content>` inside tool output broke the prompt structure | JSON envelope for every tool result and attachment |
+| 4 | Resource estimates were partly fixed constants | measured peak RSS, browser, index and job memory in the budget; no fixed job threshold |
+| 5 | `clearAll()` ignored its wait timeout before `llama_backend_free()` | shutdown returns false and skips the free when an engine is still generating |
+| 6 | Installed models reported a null checksum; resume offset unverified | persisted integrity index; `Content-Range` parsed and checked against the partial size |
+| 7 | State machine accepted transitions it should not | illegal transitions are refused and reported, not applied |
+| 8 | No native build in CI | `native` job: NDK 27, pinned llama.cpp, APK must contain `liblocalmind_llama.so` |
+| 9 | `contentBytes` computed eagerly on every result | lazy, so large tool output is not copied twice |
+| 10 | Jobs could not be cancelled | cancellation registry, backends honour it, UI has a Cancel action |
+| 11 | Browser click showed a message instead of asking | real suspension with an Allow / Rehne do card |
+| 12 | Tool output grew the prompt without a budget check | `trimToBudget` drops the oldest tool results after every round |
+| 13 | No regression tests for the security fixes | untrusted-content, content-range, cancellation and budget tests |
+| 14 | Foreground service outlived the model | stopped on unload and on delete; `specialUse` type already correct |
+
 ## Known gaps, stated plainly
 
 1. No device has run this. The Kotlin compiles, resources merge, dexing passes,

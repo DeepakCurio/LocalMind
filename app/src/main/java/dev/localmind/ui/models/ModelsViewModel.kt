@@ -45,7 +45,10 @@ data class ModelsUiState(
     val needsUnverifiedConfirm: ModelEntry? = null,
 )
 
-class ModelsViewModel(private val container: AppContainer) : ViewModel() {
+class ModelsViewModel(
+    private val container: AppContainer,
+    private val appContext: android.content.Context,
+) : ViewModel() {
 
     private val _state = MutableStateFlow(ModelsUiState())
     val state: StateFlow<ModelsUiState> = _state.asStateFlow()
@@ -94,10 +97,32 @@ class ModelsViewModel(private val container: AppContainer) : ViewModel() {
                 progress = existing?.progress ?: 0f,
                 bytes = existing?.bytes ?: 0L,
                 speed = existing?.speed ?: 0L,
-                budget = container.resources.budget(manifest, entry.sizeBytes, _state.value.contextSize),
+                budget = container.resources.budget(
+                    manifest = manifest,
+                    fileBytes = entry.sizeBytes,
+                    contextSize = _state.value.contextSize,
+                    extra = currentLoad(),
+                ),
             )
         }
         _state.update { it.copy(cards = cards, installed = installed, needsUnverifiedConfirm = null) }
+    }
+
+    /**
+     * The parts of the peak that are not the model file: the measured engine
+     * peak from the last run, the browser if a page is attached, the project
+     * index, and a job if one would run alongside.
+     */
+    private fun currentLoad(): ResourceManager.ExtraLoad {
+        val stats = container.engine.stats()
+        val browserAttached = container.webController.isAttached()
+        val indexedFiles = runCatching { container.indexer.walk(maxFiles = 400).first.size }.getOrDefault(0)
+        return ResourceManager.ExtraLoad(
+            measuredPeakMb = stats.peakRssMb,
+            browserMb = if (browserAttached) 220 else 0,
+            indexMb = (indexedFiles * 3L).coerceIn(0, 120),
+            concurrentJobMb = 0,
+        )
     }
 
     fun download(entry: ModelEntry, allowUnverified: Boolean = false) {
@@ -187,7 +212,12 @@ class ModelsViewModel(private val container: AppContainer) : ViewModel() {
                 return@launch
             }
             val manifest = installed?.manifest
-            val fit = container.resources.budget(manifest, installed?.sizeBytes ?: 0, _state.value.contextSize)
+            val fit = container.resources.budget(
+                manifest,
+                installed?.sizeBytes ?: 0,
+                _state.value.contextSize,
+                currentLoad(),
+            )
             if (fit.verdict == ResourceManager.Verdict.WONT_FIT) {
                 _state.update {
                     it.copy(error = "Not enough free memory: estimated peak ${fit.totalMb} MB, free ${fit.availableMb} MB")
@@ -216,6 +246,7 @@ class ModelsViewModel(private val container: AppContainer) : ViewModel() {
     fun delete(fileName: String) {
         viewModelScope.launch {
             container.engine.unload()
+            dev.localmind.service.InferenceService.stop(appContext)
             container.models.delete(fileName)
             _state.update { it.copy(message = "$fileName deleted") }
             refresh()

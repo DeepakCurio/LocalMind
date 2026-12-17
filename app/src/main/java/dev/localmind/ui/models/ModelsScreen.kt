@@ -252,7 +252,16 @@ private fun ModelCardView(
             card.budget?.let { budget ->
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Estimated peak ${budget.totalMb} MB (weights ${budget.weightsMb} + kv ${budget.kvCacheMb} + compute ${budget.computeMb} + app ${budget.appMb}) · free ${budget.availableMb} MB",
+                    buildString {
+                        append("Peak ")
+                        append(if (budget.usedMeasuredPeak) "measured" else "estimated")
+                        append(" ${budget.totalMb} MB (weights ${budget.weightsMb}")
+                        if (!budget.usedMeasuredPeak) append(" + kv ${budget.kvCacheMb} + compute ${budget.computeMb}")
+                        append(" + app ${budget.appMb}")
+                        if (budget.browserMb > 0) append(" + browser ${budget.browserMb}")
+                        if (budget.indexMb > 0) append(" + index ${budget.indexMb}")
+                        append(") · free ${budget.availableMb} MB")
+                    },
                     style = LM.type.caption,
                     color = when (budget.verdict) {
                         ResourceManager.Verdict.WONT_FIT -> LM.colors.danger

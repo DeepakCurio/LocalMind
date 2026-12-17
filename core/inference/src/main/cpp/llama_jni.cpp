@@ -186,10 +186,18 @@ Java_dev_localmind_inference_NativeLlama_backendInit(JNIEnv *, jclass) {
     });
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_dev_localmind_inference_NativeLlama_shutdown(JNIEnv *, jclass) {
-    HandleRegistry::clearAll();
+    // Only free global state when every engine confirmed it is idle. Calling
+    // llama_backend_free() under an active decode is a use-after-free waiting
+    // to happen, so a timeout is reported instead of ignored.
+    if (!HandleRegistry::clearAll()) {
+        LOGE("shutdown refused: an engine is still generating");
+        return JNI_FALSE;
+    }
     llama_backend_free();
+    LOGI("backend freed");
+    return JNI_TRUE;
 }
 
 JNIEXPORT jstring JNICALL

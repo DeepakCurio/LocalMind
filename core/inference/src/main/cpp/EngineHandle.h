@@ -68,8 +68,9 @@ public:
     /** Removes the id and returns the engine, or nullptr if it was already gone. */
     static std::shared_ptr<Engine> take(jlong handle);
     static size_t size();
-    /** Drops every engine, waiting for in-flight generation. Used at shutdown. */
-    static void clearAll();
+    /** Drops every engine, waiting for in-flight generation.
+     *  @return true only when every engine confirmed idle. */
+    static bool clearAll();
 
 private:
     static std::mutex mutex_;

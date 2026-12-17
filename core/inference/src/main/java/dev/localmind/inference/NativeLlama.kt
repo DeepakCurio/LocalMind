@@ -25,8 +25,10 @@ internal object NativeLlama {
 
     external fun backendInit()
 
-    /** Unloads every engine and frees llama.cpp global state. */
-    external fun shutdown()
+    /** Unloads every engine and frees llama.cpp global state.
+     *  @return false when an engine was still generating, in which case the
+     *  backend was deliberately not freed. */
+    external fun shutdown(): Boolean
 
     external fun systemInfo(): String
 

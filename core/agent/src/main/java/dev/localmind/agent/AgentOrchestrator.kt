@@ -76,12 +76,18 @@ class AgentOrchestrator(
         var state = AgentState.IDLE
         val checks = mutableListOf<ResultVerifier.Check>()
 
+        // A transition that the state machine does not allow is a bug in the
+        // loop. It is reported and refused, never applied: silently moving to
+        // COMPLETE from an unrelated state is how a failed task looks finished.
         suspend fun moveTo(next: AgentState, detail: String = "") {
-            if (!state.canMoveTo(next) && state != next) {
-                // A refused transition is a bug in the loop, not a user error:
-                // report it rather than silently continuing.
-                send(AgentEvent.StateChanged(next, detail))
-                state = next
+            if (state == next) return
+            if (!state.canMoveTo(next)) {
+                send(
+                    AgentEvent.StateChanged(
+                        state,
+                        "refused transition ${state.name} -> ${next.name}${if (detail.isBlank()) "" else " ($detail)"}",
+                    ),
+                )
                 return
             }
             state = next
@@ -368,6 +374,10 @@ class AgentOrchestrator(
                 ChatMessage.USER,
                 toolResultBlock(call.name, effective.ok, effective.content),
             )
+            // Tool output grows the prompt every round. Without this the loop
+            // overruns the context and the engine silently drops the oldest
+            // tokens — including the system prompt.
+            trimToBudget(messages, config, send)
         }
 
         // --- verify and finish ---------------------------------------------
@@ -444,6 +454,34 @@ class AgentOrchestrator(
         return GenResult(text.toString(), toolCall, stats, failure)
     }
 
+    /**
+     * Drops the oldest tool results until the conversation fits the budget.
+     * The system prompt and the user's own messages are never dropped.
+     */
+    private suspend fun trimToBudget(
+        messages: MutableList<ChatMessage>,
+        config: AgentConfig,
+        send: suspend (AgentEvent) -> Unit,
+    ) {
+        val budget = config.contextBudget - minOf(config.maxTokens, 600)
+        fun total(): Int = messages.sumOf { engine.countTokens(it.content) }
+
+        var guard = 0
+        while (total() > budget && guard++ < 40) {
+            val index = messages.indexOfFirst { it.role == ChatMessage.USER && it.content.startsWith("{") }
+            if (index <= 0) break
+            messages.removeAt(index)
+        }
+        if (total() > budget) {
+            send(
+                AgentEvent.StateChanged(
+                    AgentState.EXECUTE,
+                    "context is full; answering with what fits",
+                ),
+            )
+        }
+    }
+
     private fun parseArgs(call: ToolCall): JsonObject =
         runCatching { json.parseToJsonElement(call.argumentsJson) as JsonObject }
             .getOrElse { JsonObject(emptyMap()) }
@@ -451,16 +489,11 @@ class AgentOrchestrator(
     private fun rawToolCall(call: ToolCall): String =
         """<tool_call>{"name": "${call.name}", "arguments": ${call.argumentsJson}}</tool_call>"""
 
-    private fun toolResultBlock(name: String, ok: Boolean, content: String): String = buildString {
-        appendLine("<tool_result name=\"$name\" ok=\"$ok\">")
-        appendLine("<untrusted_content>")
-        appendLine(content.take(12_000))
-        appendLine("</untrusted_content>")
-        appendLine("</tool_result>")
-    }
+    private fun toolResultBlock(name: String, ok: Boolean, content: String): String =
+        UntrustedContent.toolResult(name, ok, content)
 
     private fun toolErrorBlock(name: String, reason: String): String =
-        "<tool_result name=\"$name\" ok=\"false\">$reason</tool_result>"
+        UntrustedContent.toolError(name, reason)
 
     private fun decisionName(decision: PolicyGate.Decision): String = when (decision) {
         PolicyGate.Decision.Allow -> "allow"

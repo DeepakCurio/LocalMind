@@ -18,8 +18,9 @@ class ExecutionCoordinator(
     indexer: ProjectIndexer,
 ) {
 
-    private val termux = TermuxBackend(context)
-    private val local = LocalBackend(files, indexer)
+    val cancellations = CancellationRegistry()
+    private val termux = TermuxBackend(context, cancellations)
+    private val local = LocalBackend(files, indexer, cancellations)
 
     fun backends(): List<ExecutionBackend> = listOf(termux, local)
 
@@ -37,6 +38,7 @@ class ExecutionCoordinator(
                 TaskKind.CUSTOM -> 120_000
             },
         )
+        cancellations.track(job.id)
         registry.markRunning(job)
 
         val backend = when {
@@ -53,8 +55,12 @@ class ExecutionCoordinator(
             )
 
         registry.complete(job, result)
+        cancellations.forget(job.id)
         return result
     }
+
+    /** Requests cancellation. Returns false when the job is not running. */
+    fun cancel(jobId: String): Boolean = cancellations.cancel(jobId)
 
     private fun isShellTask(command: List<String>): Boolean =
         command.firstOrNull()?.let { it !in LOCAL_TASKS } ?: false

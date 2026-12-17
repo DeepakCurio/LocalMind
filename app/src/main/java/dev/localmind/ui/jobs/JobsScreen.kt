@@ -78,6 +78,13 @@ class JobsViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun cancel(jobId: String) {
+        val requested = container.cancelJob(jobId)
+        _state.update {
+            it.copy(message = if (requested) "Cancel requested for $jobId" else "Job $jobId is not running")
+        }
+    }
+
     fun clearMessage() = _state.update { it.copy(message = null) }
 }
 
@@ -86,6 +93,7 @@ fun JobsScreen(
     state: JobsUiState,
     onRefresh: () -> Unit,
     onRunTree: () -> Unit,
+    onCancel: (String) -> Unit,
 ) {
     Column(
         Modifier
@@ -135,7 +143,7 @@ fun JobsScreen(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (record in state.jobs) {
-                        JobCard(record)
+                        JobCard(record, onCancel)
                     }
                 }
             }
@@ -144,7 +152,7 @@ fun JobsScreen(
 }
 
 @Composable
-private fun JobCard(record: JobRecord) {
+private fun JobCard(record: JobRecord, onCancel: (String) -> Unit) {
     val result = record.result
     val tone = when (result?.state) {
         JobState.SUCCEEDED -> LM.colors.signal
@@ -175,6 +183,10 @@ private fun JobCard(record: JobRecord) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (record.state == JobState.RUNNING || record.state == JobState.QUEUED) {
+            Spacer(Modifier.height(6.dp))
+            SecondaryButton("Cancel", modifier = Modifier.fillMaxWidth()) { onCancel(record.job.id) }
+        }
         result?.let {
             Spacer(Modifier.height(6.dp))
             Text(

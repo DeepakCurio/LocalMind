@@ -175,4 +175,7 @@ class AppContainer(context: Context) {
     /** Runs a job through the same coordinator the tools use. */
     suspend fun runLocalJob(kind: dev.localmind.tools.execution.TaskKind, command: List<String>) =
         execution.run(kind, command)
+
+    /** Cancels a running job. Termux owns its own process; the result says so. */
+    fun cancelJob(jobId: String): Boolean = execution.cancel(jobId)
 }

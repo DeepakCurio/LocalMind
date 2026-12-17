@@ -58,18 +58,26 @@ size_t HandleRegistry::size() {
     return engines_.size();
 }
 
-void HandleRegistry::clearAll() {
+bool HandleRegistry::clearAll() {
     std::unordered_map<jlong, std::shared_ptr<Engine>> drained;
     {
         std::lock_guard<std::mutex> guard(mutex_);
         drained.swap(engines_);
     }
+    bool all_idle = true;
     for (auto & entry : drained) {
         entry.second->closing = true;
         entry.second->stop_flag = true;
-        waitUntilIdle(*entry.second, 5000);
+        // The result matters: freeing the backend while a decode is still
+        // running is a race with native code, not a leak.
+        if (!waitUntilIdle(*entry.second, 5000)) {
+            all_idle = false;
+            LOGW("engine %lld did not go idle; backend will not be freed",
+                 static_cast<long long>(entry.first));
+        }
     }
     drained.clear();
+    return all_idle;
 }
 
 bool waitUntilIdle(Engine & engine, int timeout_ms) {

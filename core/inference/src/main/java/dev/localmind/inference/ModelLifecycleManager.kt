@@ -167,11 +167,24 @@ class ModelLifecycleManager {
 
     fun isGenerating(): Boolean = generating.get()
 
-    /** Releases llama.cpp globals. Called when the process is going away. */
-    fun shutdown() {
+    /**
+     * Releases llama.cpp globals. Called when the process is going away.
+     *
+     * @return false when the native side refused because a generation was still
+     *         running; the caller should not assume the backend is gone.
+     */
+    fun shutdown(): Boolean {
         handle = 0L
-        runCatching { NativeLlama.shutdown() }
+        val released = runCatching { NativeLlama.shutdown() }.getOrDefault(false)
+        if (!released) {
+            _state.value = EngineState(
+                phase = EngineState.Phase.FAILED,
+                error = "Backend not released: a generation was still running.",
+            )
+            return false
+        }
         _state.value = EngineState()
+        return true
     }
 
     private fun fail(path: String, reason: String): EngineState {

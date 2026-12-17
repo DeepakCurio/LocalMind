@@ -106,7 +106,7 @@ class LlamaEngine : InferenceEngine {
 
     override fun describe(): String = manager.describe()
 
-    fun shutdown() = manager.shutdown()
+    fun shutdown(): Boolean = manager.shutdown()
 
     /**
      * Applies the GGUF's own chat template — never a hardcoded one. The model was

@@ -23,7 +23,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Termux must be installed with `allow-external-apps=true`, otherwise the
  * service refuses the intent. That refusal is surfaced, not swallowed.
  */
-class TermuxBackend(private val context: Context) : ExecutionBackend {
+class TermuxBackend(
+    private val context: Context,
+    private val cancellations: CancellationRegistry,
+) : ExecutionBackend {
 
     override val name: String = "termux"
 
@@ -94,8 +97,30 @@ class TermuxBackend(private val context: Context) : ExecutionBackend {
                 )
             }
 
-            val bundle = withTimeoutOrNull(job.timeoutMs) { deferred.await() }
-                ?: return@withContext ExecutionResult(
+            // Wait in slices so a cancel is noticed promptly instead of after
+            // the whole timeout.
+            val deadline = System.currentTimeMillis() + job.timeoutMs
+            var bundle: Bundle? = null
+            while (System.currentTimeMillis() < deadline) {
+                if (cancellations.isCancelled(job.id)) {
+                    return@withContext ExecutionResult(
+                        jobId = job.id,
+                        state = JobState.CANCELLED,
+                        exitCode = null,
+                        stdout = "",
+                        stderr = "Cancelled by the user. Termux owns the process, so it may keep " +
+                            "running there; check the Termux session.",
+                        timedOut = false,
+                        cancelled = true,
+                        backend = name,
+                        durationMs = System.currentTimeMillis() - started,
+                        command = job.command,
+                    )
+                }
+                bundle = withTimeoutOrNull(250) { deferred.await() }
+                if (bundle != null) break
+            }
+            bundle ?: return@withContext ExecutionResult(
                     jobId = job.id,
                     state = JobState.TIMED_OUT,
                     exitCode = null,

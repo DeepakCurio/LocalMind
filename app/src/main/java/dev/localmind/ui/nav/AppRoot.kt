@@ -93,8 +93,8 @@ fun AppRoot(container: AppContainer) {
     val changesVm: ChangesViewModel = viewModel(factory = vmFactory { ChangesViewModel(container) })
     val browserVm: BrowserViewModel = viewModel(factory = vmFactory { BrowserViewModel(container) })
     val jobsVm: JobsViewModel = viewModel(factory = vmFactory { JobsViewModel(container) })
-    val modelsVm: ModelsViewModel = viewModel(factory = vmFactory { ModelsViewModel(container) })
-    val settingsVm: SettingsViewModel = viewModel(factory = vmFactory { SettingsViewModel(container) })
+    val modelsVm: ModelsViewModel = viewModel(factory = vmFactory { ModelsViewModel(container, context) })
+    val settingsVm: SettingsViewModel = viewModel(factory = vmFactory { SettingsViewModel(container, context) })
 
     val settings by container.settings.settings.collectAsState(initial = AppSettings())
     var showSettings by remember { mutableStateOf(false) }
@@ -226,6 +226,7 @@ fun AppRoot(container: AppContainer) {
                         onClick = browserVm::click,
                         onAddToChat = browserVm::addToChat,
                         onClosePage = browserVm::closePage,
+                        onApproval = browserVm::answerApproval,
                     )
                 }
                 composable(Destination.Jobs.route) {
@@ -233,6 +234,7 @@ fun AppRoot(container: AppContainer) {
                         state = jobsState,
                         onRefresh = jobsVm::refresh,
                         onRunTree = jobsVm::runLocalTree,
+                        onCancel = jobsVm::cancel,
                     )
                 }
                 composable(Destination.Models.route) {

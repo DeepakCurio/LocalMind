@@ -78,6 +78,8 @@ class ModelStore(private val context: Context) {
 
     private val modelsDir: File = File(context.filesDir, "models").apply { mkdirs() }
 
+    private val index = ModelIntegrityIndex(modelsDir)
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -90,12 +92,13 @@ class ModelStore(private val context: Context) {
             ?.sortedBy { it.name }
             ?.map { file ->
                 val entry = ModelCatalog.byFileName(file.name)
+                val recorded = index.get(file.name)
                 InstalledModel(
                     file = file,
                     sizeBytes = file.length(),
                     quant = entry?.quant ?: quantOf(file.name),
                     manifest = (ModelManifest.read(file) as? ModelManifest.Result.Valid)?.manifest,
-                    sha256 = null,
+                    sha256 = recorded?.sha256,
                     catalogEntry = entry,
                 )
             }
@@ -107,6 +110,7 @@ class ModelStore(private val context: Context) {
 
     fun delete(fileName: String): Boolean {
         File(modelsDir, "$fileName.part").delete()
+        index.remove(fileName)
         return file(fileName).delete()
     }
 
@@ -129,11 +133,19 @@ class ModelStore(private val context: Context) {
             return Integrity.UNVERIFIED to ModelManifest.sha256(target)
         }
         val digest = ModelManifest.sha256(target)
-        val integrity = if (digest != null && digest == entry.sha256) {
-            Integrity.VERIFIED
-        } else {
-            Integrity.MISMATCH
+        val matched = digest != null && digest == entry.sha256
+        if (digest != null) {
+            index.record(
+                IntegrityRecord(
+                    fileName = fileName,
+                    sha256 = digest,
+                    sizeBytes = target.length(),
+                    matchedCatalog = matched,
+                    checkedAt = System.currentTimeMillis(),
+                ),
+            )
         }
+        val integrity = if (matched) Integrity.VERIFIED else Integrity.MISMATCH
         // A manifest that parses but has no layers is not a usable model.
         if (manifest.blockCount == null) return Integrity.UNREADABLE to digest
         return integrity to digest
@@ -222,11 +234,55 @@ class ModelStore(private val context: Context) {
                     partial.delete()
                 }
 
+                if (response.code == 206) {
+                    // The offset must be verified, not assumed: a server that
+                    // answers with a different start would splice two different
+                    // byte ranges into one file.
+                    val range = ContentRange.parse(response.header("Content-Range"))
+                    if (range == null) {
+                        partial.delete()
+                        emit(
+                            DownloadState.Failed(
+                                "The server sent a partial response without a usable Content-Range, " +
+                                    "so the resume point cannot be verified. Starting over is required.",
+                            ),
+                        )
+                        return@flow
+                    }
+                    if (range.start != existing) {
+                        partial.delete()
+                        emit(
+                            DownloadState.Failed(
+                                "Resume mismatch: asked for byte $existing, server sent ${range.start}. " +
+                                    "The partial file was deleted; download again.",
+                            ),
+                        )
+                        return@flow
+                    }
+                    if (range.total > 0 && range.total != entry.sizeBytes && entry.sha256 != null) {
+                        // A recorded checksum implies a known size. A different
+                        // total means this is not the artifact we pinned.
+                        partial.delete()
+                        emit(
+                            DownloadState.Failed(
+                                "Server reports ${range.total} bytes but the pinned artifact is " +
+                                    "${entry.sizeBytes}. The file at that URL has changed.",
+                            ),
+                        )
+                        return@flow
+                    }
+                }
+
                 val body = response.body ?: run {
                     emit(DownloadState.Failed("Empty response from the model host"))
                     return@flow
                 }
-                val total = if (body.contentLength() > 0) body.contentLength() + existing else entry.sizeBytes
+                val declaredTotal = ContentRange.parse(response.header("Content-Range"))?.total ?: -1
+                val total = when {
+                    declaredTotal > 0 -> declaredTotal
+                    body.contentLength() > 0 -> body.contentLength() + existing
+                    else -> entry.sizeBytes
+                }
                 var written = existing
                 var lastEmit = 0L
                 val started = System.currentTimeMillis()
@@ -312,6 +368,17 @@ class ModelStore(private val context: Context) {
                     partial.delete()
                     emit(DownloadState.Failed("Could not move the model into place"))
                     return@flow
+                }
+                if (digest != null) {
+                    index.record(
+                        IntegrityRecord(
+                            fileName = entry.fileName,
+                            sha256 = digest,
+                            sizeBytes = target.length(),
+                            matchedCatalog = entry.sha256 != null && digest == entry.sha256,
+                            checkedAt = System.currentTimeMillis(),
+                        ),
+                    )
                 }
                 emit(DownloadState.Done(target, digest, entry.sha256 != null && digest == entry.sha256))
             }

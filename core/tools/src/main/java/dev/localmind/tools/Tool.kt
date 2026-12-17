@@ -56,7 +56,7 @@ data class ToolResult(
     /** Id of an artifact this call created, e.g. a pending patch proposal. */
     val artifactId: String? = null,
     /** Bytes the model will receive; counted against the task budget. */
-    val contentBytes: Int = content.toByteArray(Charsets.UTF_8).size,
+    val contentBytes: Int by lazy(LazyThreadSafetyMode.NONE) { content.toByteArray(Charsets.UTF_8).size },
 ) {
     companion object {
         fun error(

@@ -33,7 +33,10 @@ data class SettingsUiState(
     val message: String? = null,
 )
 
-class SettingsViewModel(private val container: AppContainer) : ViewModel() {
+class SettingsViewModel(
+    private val container: AppContainer,
+    private val appContextHolder: android.content.Context,
+) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
@@ -100,6 +103,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun unloadModel() = launch {
         container.engine.unload()
+        // The notification exists only while a model or job is live.
+        dev.localmind.service.InferenceService.stop(appContextHolder)
         _state.update { it.copy(message = "Model unloaded, memory released") }
     }
 

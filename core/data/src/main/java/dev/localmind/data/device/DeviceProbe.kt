@@ -28,8 +28,6 @@ data class StorageSnapshot(val freeBytes: Long, val totalBytes: Long) {
     val totalGb: Double get() = totalBytes / 1024.0 / 1024.0 / 1024.0
 }
 
-enum class Fit { COMFORTABLE, TIGHT, WILL_NOT_FIT }
-
 /**
  * Reads the numbers the header and the Models screen show. All of this is
  * cheap and non-blocking, so the UI can poll it every few seconds without
@@ -86,19 +84,6 @@ class DeviceProbe(private val context: Context) {
 
     /** Physical RAM tier, ignoring virtual/memory-fusion extensions. */
     fun ramTierGb(): Int = (memory().totalMb / 1024).toInt()
-
-    /**
-     * Deliberately removed: the old `freeMb - modelMb` fit test. Weights are not
-     * the only resident memory, and free memory is not an allocation budget.
-     * Use [ResourceManager.budget], which models the peak.
-     */
-    @Deprecated("Use ResourceManager.budget", ReplaceWith("ResourceManager(this).budget(...)"))
-    fun fitFor(modelBytes: Long): Fit = when {
-        ResourceManager(this).budget(null, modelBytes, 2048).verdict ==
-            ResourceManager.Verdict.COMFORTABLE -> Fit.COMFORTABLE
-        memory().availableMb > 900 -> Fit.TIGHT
-        else -> Fit.WILL_NOT_FIT
-    }
 
     /** True when the device is under enough pressure to suggest Lite mode. */
     fun shouldSuggestLiteMode(): Boolean = memory().availableMb < 700 || isLowRamDevice()
