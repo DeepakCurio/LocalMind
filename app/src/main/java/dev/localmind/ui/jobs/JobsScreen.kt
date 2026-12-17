@@ -190,7 +190,8 @@ private fun JobCard(record: JobRecord, onCancel: (String) -> Unit) {
         result?.let {
             Spacer(Modifier.height(6.dp))
             Text(
-                "${it.summary} · exit ${it.exitCode ?: "not received"} · ${it.backend} · ${it.durationMs} ms",
+                "${it.summary} · exit ${it.exitCode ?: "not received"} · ${it.backend} · ${it.durationMs} ms" +
+                    if (it.cancelled && !it.terminated) " · process may still run" else "",
                 style = LM.type.caption,
                 color = LM.colors.text2,
             )

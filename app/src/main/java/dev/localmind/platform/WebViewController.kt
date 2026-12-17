@@ -6,6 +6,10 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import dev.localmind.tools.browser.BrowserActionGuard
+import dev.localmind.tools.browser.BrowserActionPolicy
+import dev.localmind.tools.browser.BrowserApprovalStore
+import dev.localmind.tools.browser.BrowserSensitivity
 import dev.localmind.tools.browser.BrowserController
 import dev.localmind.tools.browser.BrowserController.PageState
 import dev.localmind.tools.browser.SafeFetcher
@@ -13,6 +17,7 @@ import dev.localmind.tools.browser.UrlSafetyValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import kotlin.coroutines.resume
 
@@ -34,6 +39,7 @@ import kotlin.coroutines.resume
 class WebViewController(
     private val context: Context,
     private val fetcher: SafeFetcher,
+    private val approvals: BrowserApprovalStore = BrowserApprovalStore(),
 ) : BrowserController {
 
     private val validator = UrlSafetyValidator()
@@ -41,10 +47,17 @@ class WebViewController(
     private var webView: WebView? = null
     private var attached = false
     private var lastElements: List<BrowserController.Element> = emptyList()
-    private var snapshotToken: String = ""
 
-    /** Resolved by the persistent client when the main frame finishes or fails. */
-    private var pageLoad: ((Boolean) -> Unit)? = null
+    /** Identity of the snapshot the current [lastElements] came from. */
+    private var snapshotId: String = ""
+
+    /** Increments on every navigation; a callback from an older load is ignored. */
+    private var navigationSeq: Long = 0
+
+    /** Pending load, tagged with the navigation it belongs to. */
+    private var pageLoad: PendingLoad? = null
+
+    private data class PendingLoad(val seq: Long, val done: (Boolean) -> Unit)
 
     override fun isAvailable(): Boolean = true
 
@@ -79,19 +92,25 @@ class WebViewController(
             val verdict = validator.validate(target)
             if (!verdict.safe) {
                 // The only place a page-initiated redirect can be stopped
-                // before it loads.
-                pageLoad?.invoke(false)
-                pageLoad = null
+                // before it loads. Resolve the pending load so open() never
+                // hangs on a blocked hop.
+                invalidateSnapshot()
+                finishLoad(false)
                 return true
             }
+            invalidateSnapshot()
             return false
+        }
+
+        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+            // The DOM is gone; any element id from the previous page is stale.
+            invalidateSnapshot()
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
             // Helpers are installed per load so they exist on every page.
             view?.evaluateJavascript(HELPERS_JS, null)
-            pageLoad?.invoke(true)
-            pageLoad = null
+            finishLoad(true)
         }
 
         override fun onReceivedError(
@@ -100,10 +119,34 @@ class WebViewController(
             error: WebResourceError?,
         ) {
             if (request?.isForMainFrame == true) {
-                pageLoad?.invoke(false)
-                pageLoad = null
+                invalidateSnapshot()
+                finishLoad(false)
             }
         }
+
+        override fun onReceivedHttpError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            errorResponse: android.webkit.WebResourceResponse?,
+        ) {
+            if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 200) >= 400) {
+                // A 4xx/5xx main frame still fires onPageFinished; failing here
+                // means open() reports the status instead of a blank page.
+                invalidateSnapshot()
+                finishLoad(false)
+            }
+        }
+    }
+
+    private fun invalidateSnapshot() {
+        snapshotId = ""
+        lastElements = emptyList()
+    }
+
+    private fun finishLoad(ok: Boolean) {
+        val pending = pageLoad ?: return
+        pageLoad = null
+        pending.done(ok)
     }
 
     override suspend fun open(url: String): Result<PageState> {
@@ -112,15 +155,35 @@ class WebViewController(
             return Result.failure(SecurityException(verdict.reason ?: "Blocked address"))
         }
         val view = ensureWebView()
+        val seq = ++navigationSeq
+        invalidateSnapshot()
+
         val loaded = withContext(Dispatchers.Main) {
-            suspendCancellableCoroutine { continuation ->
-                pageLoad = { ok -> if (continuation.isActive) continuation.resume(ok) }
-                view.loadUrl(url)
-                continuation.invokeOnCancellation { pageLoad = null }
+            withTimeoutOrNull(LOAD_TIMEOUT_MS) {
+                suspendCancellableCoroutine { continuation ->
+                    pageLoad = PendingLoad(seq) { ok ->
+                        // A callback from an older navigation must not complete
+                        // a newer request.
+                        if (seq == navigationSeq && continuation.isActive) {
+                            continuation.resume(ok)
+                        }
+                    }
+                    view.loadUrl(url)
+                    continuation.invokeOnCancellation {
+                        if (pageLoad?.seq == seq) pageLoad = null
+                    }
+                }
             }
         }
+
+        if (loaded == null) {
+            // Timeout or cancellation: clear the callback so nothing fires into
+            // a dead coroutine later.
+            if (pageLoad?.seq == seq) pageLoad = null
+            return Result.failure(IllegalStateException("The page did not finish loading within ${LOAD_TIMEOUT_MS / 1000}s"))
+        }
         if (!loaded) {
-            return Result.failure(IllegalStateException("The page did not load (blocked or unreachable)"))
+            return Result.failure(IllegalStateException("The page did not load (blocked, or an HTTP error)"))
         }
         attached = true
         return snapshot()
@@ -138,22 +201,43 @@ class WebViewController(
         return parseSnapshot(view.url ?: "", view.title ?: "", raw)
     }
 
-    override suspend fun click(elementId: String): Result<PageState> {
-        val index = indexOf(elementId)
-            ?: return Result.failure(IllegalArgumentException("Unknown element id $elementId"))
-        return act("clickElement($index, ${quote(snapshotToken)})", "click on $elementId")
-    }
-
-    override suspend fun type(elementId: String, text: String): Result<PageState> {
+    override suspend fun click(elementId: String, approvalId: String?): Result<PageState> {
         val index = indexOf(elementId)
             ?: return Result.failure(IllegalArgumentException("Unknown element id $elementId"))
         val element = lastElements.getOrNull(index)
             ?: return Result.failure(IllegalArgumentException("Element $elementId is not on this page"))
-        if (element.sensitive) {
-            // Refused at the controller, not only by policy.
+        val currentOrigin = webView?.url ?: ""
+
+        // Sensitivity is re-checked immediately before acting, on the element as
+        // it is now, not as it was when the approval was requested.
+        val requirement = BrowserActionGuard.requirement(BrowserActionPolicy.Action.CLICK, element)
+        if (requirement != BrowserActionPolicy.Requirement.ALLOWED) {
+            val verdict = approvals.consume(
+                id = approvalId,
+                origin = currentOrigin,
+                snapshotId = snapshotId,
+                elementId = elementId,
+                action = ACTION_CLICK,
+            )
+            if (verdict != BrowserApprovalStore.Verdict.Valid) {
+                return Result.failure(SecurityException("Click refused: ${verdict.reason}"))
+            }
+        }
+        return act("clickElement($index, ${quote(snapshotId)})", "click on $elementId")
+    }
+
+    override suspend fun type(elementId: String, text: String, approvalId: String?): Result<PageState> {
+        val index = indexOf(elementId)
+            ?: return Result.failure(IllegalArgumentException("Unknown element id $elementId"))
+        val element = lastElements.getOrNull(index)
+            ?: return Result.failure(IllegalArgumentException("Element $elementId is not on this page"))
+
+        // Typing into a sensitive field is refused at the controller, whatever
+        // approval the caller holds.
+        if (BrowserActionGuard.sensitivityOf(element) == BrowserSensitivity.SENSITIVE_INPUT) {
             return Result.failure(SecurityException("Refusing to type into a sensitive field"))
         }
-        return act("typeInto($index, ${quote(text)}, ${quote(snapshotToken)})", "type into $elementId")
+        return act("typeInto($index, ${quote(text)}, ${quote(snapshotId)})", "type into $elementId")
     }
 
     override suspend fun scroll(direction: String, amount: Int): Result<PageState> {
@@ -183,14 +267,18 @@ class WebViewController(
             }
             webView = null
             attached = false
-            lastElements = emptyList()
-            snapshotToken = ""
+            invalidateSnapshot()
         }
     }
 
     /** Runs a DOM action and re-snapshots. A stale id is a refusal, not a no-op. */
     private suspend fun act(js: String, label: String): Result<PageState> {
         val view = webView ?: return Result.failure(IllegalStateException("No page is open"))
+        // Bind the page-side token to this snapshot before acting, so an old
+        // element list cannot be used after a reload or DOM replacement.
+        withContext(Dispatchers.Main) {
+            view.evaluateJavascript("window.__lmToken = ${quote(snapshotId)};", null)
+        }
         val status = withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { continuation ->
                 view.evaluateJavascript("(function(){ $js })()") { value ->
@@ -245,7 +333,7 @@ class WebViewController(
             if (label.isNotBlank()) text.appendLine(label)
         }
         lastElements = elements
-        snapshotToken = "$url#${elements.size}"
+        snapshotId = approvals.newSnapshotId()
         return Result.success(
             PageState(
                 url = url,
@@ -253,6 +341,7 @@ class WebViewController(
                 text = text.toString().take(6000),
                 elements = elements,
                 capturedAt = System.currentTimeMillis(),
+                snapshotId = snapshotId,
             ),
         )
     }
@@ -265,6 +354,8 @@ class WebViewController(
 
     private companion object {
         const val MAX_ELEMENTS = 60
+        const val LOAD_TIMEOUT_MS = 20_000L
+        const val ACTION_CLICK = "click"
 
         /** DOM helpers, injected after every load. Plain functions, no bridge. */
         const val HELPERS_JS = """
@@ -319,7 +410,9 @@ class WebViewController(
                 kept.push(n);
               }
               window.__lmNodes = kept;
-              window.__lmToken = location.href + '#' + kept.length;
+              // The token is the random snapshot id handed in by the controller;
+              // it is set by Kotlin after this snapshot returns.
+              window.__lmToken = window.__lmToken || '';
               return JSON.stringify(out);
             })();
         """

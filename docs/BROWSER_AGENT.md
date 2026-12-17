@@ -19,6 +19,20 @@ clicking "buy" because a page told it to.
 - `docs_search` restricts a search to one domain (`site:`), for official docs.
 - Response size, timeouts and content type are bounded. Non-text is refused.
 
+## Snapshot identity
+
+A page state is identified by a **random** `snapshotId`, not by its URL or its
+element count. Two page states can look identical, and an element index that
+still resolves is not proof that it is the same element. So:
+
+- every snapshot gets a fresh id;
+- `onPageStarted`, a blocked redirect, a reload or a DOM replacement clears it;
+- `click`/`type` carry the id the model saw, and the controller refuses a call
+  whose id is not the current one;
+- navigation has its own sequence number, so a callback from an older load
+  cannot complete a newer request;
+- `open()` has a bounded timeout and always clears the pending callback.
+
 ## Automation (controlled)
 
 Requires the **second** toggle, `allowBrowserAutomation`, on top of network.
@@ -37,6 +51,22 @@ Element(id, tag, role, label, editable, sensitive)
   policy: password, OTP, CVV, card, PIN, token, recovery.
 - Only interactive elements are published — no page HTML, no cookies, no
   storage.
+
+## Approval binding
+
+A risky click needs an approval that is bound to **this** action:
+
+| Bound to | Why |
+|---|---|
+| origin | an approval on one site must not work on another |
+| snapshotId | the page must not have changed since you looked at it |
+| elementId | approving one button must not authorise another |
+| action | approving a click must not authorise typing |
+| time (120 s) | an approval left on screen does not stay valid all day |
+| one use | the token is consumed on the first call |
+
+Typing into a password, OTP, card, PIN, recovery or token field is refused at
+the controller, with or without an approval.
 
 ### WebView hardening
 

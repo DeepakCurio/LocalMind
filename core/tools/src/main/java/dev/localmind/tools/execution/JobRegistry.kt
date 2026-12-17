@@ -47,4 +47,39 @@ class JobRegistry(private val maxEntries: Int = 30) {
     fun byId(id: String): JobRecord? = _jobs.value.firstOrNull { it.job.id == id }
 
     fun clear() = _jobs.update { emptyList() }
+
+    /**
+     * Called once at startup. A job that was RUNNING when the process died has
+     * no result and never will; it is reported as UNKNOWN rather than left
+     * spinning in the UI or, worse, read as success.
+     */
+    fun reconcileOnStart(): Int {
+        var reconciled = 0
+        _jobs.update { current ->
+            current.map { record ->
+                if (record.state == JobState.RUNNING || record.state == JobState.QUEUED) {
+                    reconciled++
+                    record.copy(
+                        state = JobState.UNKNOWN,
+                        result = ExecutionResult(
+                            jobId = record.job.id,
+                            state = JobState.UNKNOWN,
+                            exitCode = null,
+                            stdout = "",
+                            stderr = "The app restarted before this job reported a result.",
+                            timedOut = false,
+                            cancelled = false,
+                            backend = "none",
+                            durationMs = 0,
+                            command = record.job.command,
+                            terminated = false,
+                        ),
+                    )
+                } else {
+                    record
+                }
+            }
+        }
+        return reconciled
+    }
 }

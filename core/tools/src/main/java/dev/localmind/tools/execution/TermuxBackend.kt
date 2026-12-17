@@ -115,6 +115,7 @@ class TermuxBackend(
                         backend = name,
                         durationMs = System.currentTimeMillis() - started,
                         command = job.command,
+                        terminated = false,
                     )
                 }
                 bundle = withTimeoutOrNull(250) { deferred.await() }

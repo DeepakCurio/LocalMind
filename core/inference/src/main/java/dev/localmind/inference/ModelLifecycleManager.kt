@@ -173,9 +173,19 @@ class ModelLifecycleManager {
      * @return false when the native side refused because a generation was still
      *         running; the caller should not assume the backend is gone.
      */
-    fun shutdown(): Boolean {
+    suspend fun shutdown(attempts: Int = 3): Boolean {
         handle = 0L
-        val released = runCatching { NativeLlama.shutdown() }.getOrDefault(false)
+        var released = false
+        var attempt = 0
+        while (!released && attempt < attempts) {
+            released = runCatching { NativeLlama.shutdown() }.getOrDefault(false)
+            if (!released) {
+                // A generation may still be finishing. Waiting and asking again
+                // is the recovery path; raising the timeout is not.
+                attempt++
+                if (attempt < attempts) kotlinx.coroutines.delay(300L * attempt)
+            }
+        }
         if (!released) {
             _state.value = EngineState(
                 phase = EngineState.Phase.FAILED,

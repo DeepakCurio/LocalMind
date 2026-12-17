@@ -16,12 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -71,12 +71,14 @@ import dev.localmind.ui.theme.LM
 import kotlinx.coroutines.launch
 
 private enum class Destination(val route: String, val label: String, val icon: ImageVector) {
-    Chat("chat", "Chat", Icons.Filled.Chat),
-    Project("project", "Project", Icons.Filled.Folder),
-    Changes("changes", "Changes", Icons.Filled.Build),
-    Browser("browser", "Browser", Icons.Filled.Public),
-    Jobs("jobs", "Jobs", Icons.Filled.Terminal),
-    Models("models", "Model", Icons.Filled.Storage),
+    // Core icon set only: material-icons-extended is thousands of classes and
+    // was the largest single contributor to dex size and build memory.
+    Chat("chat", "Chat", Icons.Filled.Email),
+    Project("project", "Project", Icons.Filled.List),
+    Changes("changes", "Changes", Icons.Filled.Edit),
+    Browser("browser", "Browser", Icons.Filled.Search),
+    Jobs("jobs", "Jobs", Icons.Filled.PlayArrow),
+    Models("models", "Model", Icons.Filled.Info),
 }
 
 /**

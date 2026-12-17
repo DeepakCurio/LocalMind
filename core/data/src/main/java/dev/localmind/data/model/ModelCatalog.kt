@@ -25,6 +25,11 @@ data class ModelEntry(
     val directUrl: String? = null,
     /** Lowercase hex SHA-256 of the exact file, or null if not yet verified. */
     val sha256: String? = null,
+    /**
+     * Immutable Hugging Face revision (a commit sha, not a branch). A branch can
+     * move; the URL must not.
+     */
+    val revision: String? = null,
     val license: String,
     /** Expected `general.architecture` inside the GGUF. */
     val architecture: String,
@@ -35,7 +40,10 @@ data class ModelEntry(
     val checksumKnown: Boolean get() = sha256 != null
 
     val downloadUrl: String
-        get() = directUrl ?: "https://huggingface.co/$sourceRepo/resolve/main/$fileName?download=true"
+        get() = directUrl ?: "https://huggingface.co/$sourceRepo/resolve/${revision ?: "main"}/$fileName?download=true"
+
+    /** True only when both an immutable revision and a digest are recorded. */
+    val pinned: Boolean get() = revision != null && sha256 != null
 }
 
 enum class Role {

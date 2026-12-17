@@ -25,6 +25,12 @@ interface BrowserController {
         val text: String,
         val elements: List<Element>,
         val capturedAt: Long,
+        /**
+         * Identity of this page state. Random, not derived from the URL or the
+         * element count: two states can look identical, and an element index
+         * that still resolves is not proof that it is the same element.
+         */
+        val snapshotId: String,
     )
 
     fun isAvailable(): Boolean
@@ -33,9 +39,11 @@ interface BrowserController {
 
     suspend fun snapshot(): Result<PageState>
 
-    suspend fun click(elementId: String): Result<PageState>
+    /** [approvalId] is required when the element is classified as risky. */
+    suspend fun click(elementId: String, approvalId: String? = null): Result<PageState>
 
-    suspend fun type(elementId: String, text: String): Result<PageState>
+    /** Typing into a sensitive field is refused regardless of approval. */
+    suspend fun type(elementId: String, text: String, approvalId: String? = null): Result<PageState>
 
     suspend fun scroll(direction: String, amount: Int): Result<PageState>
 

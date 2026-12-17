@@ -28,7 +28,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.localmind.AppContainer
 import dev.localmind.agent.ContextBlock
+import dev.localmind.tools.browser.BrowserActionGuard
 import dev.localmind.tools.browser.BrowserActionPolicy
+import dev.localmind.tools.browser.BrowserApprovalStore
 import dev.localmind.tools.browser.BrowserController
 import dev.localmind.tools.browser.WebOpenTool
 import dev.localmind.ui.common.Divider
@@ -74,6 +76,9 @@ class BrowserViewModel(private val container: AppContainer) : ViewModel() {
     val state: StateFlow<BrowserUiState> = _state.asStateFlow()
 
     private var approvalGate: CompletableDeferred<Boolean>? = null
+
+    /** What the user is being asked to approve, kept so the token can be bound to it. */
+    private var pendingBinding: Triple<String, String, String>? = null // elementId, snapshotId, origin
 
     init {
         viewModelScope.launch {
@@ -138,12 +143,14 @@ class BrowserViewModel(private val container: AppContainer) : ViewModel() {
                     // happens on the page until the user answers.
                     val gate = CompletableDeferred<Boolean>()
                     approvalGate = gate
+                    val page = _state.value.page
+                    pendingBinding = Triple(elementId, page?.snapshotId.orEmpty(), page?.url.orEmpty())
                     _state.update {
                         it.copy(
                             pendingAction = PendingBrowserAction(
                                 elementId = elementId,
                                 label = element?.label ?: elementId,
-                                reason = BrowserActionPolicy.reason(BrowserActionPolicy.Action.CLICK),
+                                reason = BrowserActionGuard.describe(element ?: return@launch),
                             ),
                         )
                     }
@@ -151,6 +158,7 @@ class BrowserViewModel(private val container: AppContainer) : ViewModel() {
                     approvalGate = null
                     _state.update { s -> s.copy(pendingAction = null) }
                     if (!allowed) {
+                        pendingBinding = null
                         _state.update { s -> s.copy(message = "You declined that click.") }
                         return@launch
                     }
@@ -159,7 +167,22 @@ class BrowserViewModel(private val container: AppContainer) : ViewModel() {
                 BrowserActionPolicy.Requirement.ALLOWED -> Unit
             }
 
-            container.webController.click(elementId)
+            // A token is issued only now, bound to this element on this snapshot
+            // of this origin, and consumed inside the controller.
+            val binding = pendingBinding
+            pendingBinding = null
+            val approvalId = if (binding != null) {
+                container.browserApprovals.issue(
+                    origin = binding.third,
+                    snapshotId = binding.second,
+                    elementId = binding.first,
+                    action = "click",
+                ).id
+            } else {
+                null
+            }
+
+            container.webController.click(elementId, approvalId)
                 .onSuccess { page -> _state.update { s -> s.copy(page = page, message = null) } }
                 .onFailure { e -> _state.update { s -> s.copy(error = e.message) } }
         }
@@ -334,10 +357,21 @@ fun BrowserScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
+                                    val requirement = BrowserActionGuard.requirement(
+                                        BrowserActionPolicy.Action.CLICK, element,
+                                    )
                                     Text(
-                                        if (element.sensitive) "needs approval" else "click",
+                                        when (requirement) {
+                                            BrowserActionPolicy.Requirement.ALLOWED -> "click"
+                                            BrowserActionPolicy.Requirement.USER_CONFIRMATION -> "needs approval"
+                                            BrowserActionPolicy.Requirement.BLOCKED -> "blocked"
+                                        },
                                         style = LM.type.caption,
-                                        color = if (element.sensitive) LM.colors.waiting else LM.colors.signal,
+                                        color = when (requirement) {
+                                            BrowserActionPolicy.Requirement.ALLOWED -> LM.colors.signal
+                                            BrowserActionPolicy.Requirement.USER_CONFIRMATION -> LM.colors.waiting
+                                            BrowserActionPolicy.Requirement.BLOCKED -> LM.colors.danger
+                                        },
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .clickable { onClick(element.id) }

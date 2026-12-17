@@ -25,11 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -341,7 +340,7 @@ private fun ReasoningBlock(reasoning: String, open: Boolean) {
                 color = LM.colors.text3,
             )
             Icon(
-                if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                 contentDescription = null,
                 tint = LM.colors.text3,
                 modifier = Modifier
@@ -498,12 +497,23 @@ private fun Composer(
                     .clickable { if (state.streaming) onStop() else onSend() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    if (state.streaming) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
-                    contentDescription = if (state.streaming) "Stop" else "Send",
-                    tint = if (state.streaming || state.input.isNotBlank()) LM.colors.canvas else LM.colors.text3,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (state.streaming) {
+                    // A stop is a square, not an icon: it reads as "halt" and
+                    // keeps the icon dependency to the core set.
+                    Box(
+                        Modifier
+                            .size(12.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(LM.colors.canvas),
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.Send,
+                        contentDescription = "Send",
+                        tint = if (state.input.isNotBlank()) LM.colors.canvas else LM.colors.text3,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }

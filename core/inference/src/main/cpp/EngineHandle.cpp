@@ -15,6 +15,7 @@ namespace localmind {
 std::mutex HandleRegistry::mutex_;
 std::unordered_map<jlong, std::shared_ptr<Engine>> HandleRegistry::engines_;
 jlong HandleRegistry::next_id_ = 1;
+bool HandleRegistry::shutting_down_ = false;
 
 Engine::~Engine() { releaseEngine(*this); }
 
@@ -32,6 +33,10 @@ void releaseEngine(Engine & engine) {
 
 jlong HandleRegistry::add(std::shared_ptr<Engine> engine) {
     std::lock_guard<std::mutex> guard(mutex_);
+    if (shutting_down_) {
+        // A load that starts during shutdown would be freed underneath us.
+        return 0;
+    }
     const jlong id = next_id_++;
     engines_[id] = std::move(engine);
     return id;
@@ -62,6 +67,7 @@ bool HandleRegistry::clearAll() {
     std::unordered_map<jlong, std::shared_ptr<Engine>> drained;
     {
         std::lock_guard<std::mutex> guard(mutex_);
+        shutting_down_ = true;
         drained.swap(engines_);
     }
     bool all_idle = true;
@@ -77,7 +83,23 @@ bool HandleRegistry::clearAll() {
         }
     }
     drained.clear();
+    if (all_idle) {
+        // Only a clean shutdown reopens the registry; after a timeout the
+        // caller may retry, and a retry must not be blocked by the flag.
+        std::lock_guard<std::mutex> guard(mutex_);
+        shutting_down_ = false;
+    }
     return all_idle;
+}
+
+bool HandleRegistry::isShuttingDown() {
+    std::lock_guard<std::mutex> guard(mutex_);
+    return shutting_down_;
+}
+
+void HandleRegistry::beginShutdown() {
+    std::lock_guard<std::mutex> guard(mutex_);
+    shutting_down_ = true;
 }
 
 bool waitUntilIdle(Engine & engine, int timeout_ms) {

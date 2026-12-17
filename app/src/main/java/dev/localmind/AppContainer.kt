@@ -96,7 +96,9 @@ class AppContainer(context: Context) {
     private val extract = TextExtract(appContext)
     private val fetcher = SafeFetcher()
     private val sharer = AndroidSharer(appContext, files)
-    val webController = WebViewController(appContext, fetcher)
+    /** One-time browser approvals, bound to origin + snapshot + element. */
+    val browserApprovals = dev.localmind.tools.browser.BrowserApprovalStore()
+    val webController = WebViewController(appContext, fetcher, browserApprovals)
 
     val indexer = ProjectIndexer(files)
     val git = GitRepository(files)

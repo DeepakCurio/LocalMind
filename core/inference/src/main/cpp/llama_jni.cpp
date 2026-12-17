@@ -212,6 +212,10 @@ JNIEXPORT jlong JNICALL
 Java_dev_localmind_inference_NativeLlama_loadModel(JNIEnv * env, jclass, jstring jpath, jint n_ctx,
                                                    jint n_threads, jint gpu_layers, jlong core_mask) {
     if (jpath == nullptr) return 0;
+    if (HandleRegistry::isShuttingDown()) {
+        LOGE("load refused: shutdown in progress");
+        return 0;
+    }
 
     // Copy the path into owned memory FIRST. The old code logged `path` after
     // ReleaseStringUTFChars, which reads freed memory.

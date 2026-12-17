@@ -36,10 +36,14 @@ data class InstalledModel(
 }
 
 enum class Integrity {
-    /** SHA-256 matches the catalog. */
+    /** SHA-256 matches a digest pinned in the catalog. */
     VERIFIED,
 
-    /** GGUF parses, but no checksum is recorded for this artifact yet. */
+    /**
+     * The file parses as GGUF, but no digest is pinned for this artifact. The
+     * digest we computed locally proves the file is intact since we hashed it;
+     * it is not proof that the artifact is the upstream one.
+     */
     UNVERIFIED,
 
     /** Checksum recorded and does not match. Must not load. */

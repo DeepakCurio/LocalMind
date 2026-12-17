@@ -20,11 +20,14 @@ class LocalMindApp : Application() {
             // Housekeeping only: nothing here touches the model.
             runCatching { container.trash.purgeOlderThan(30) }
             runCatching { container.models.cleanPartials() }
+            runCatching { container.jobRegistry.reconcileOnStart() }
         }
     }
 
     override fun onTerminate() {
-        container.engine.shutdown()
+        // onTerminate is not called on real devices; this is the emulator path.
+        // The real release happens when the process dies, which is safe because
+        // native memory is owned by the process.
         super.onTerminate()
     }
 }

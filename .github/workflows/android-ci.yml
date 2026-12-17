@@ -60,12 +60,21 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
+      # setup-android installs cmdline-tools and puts sdkmanager on PATH; the
+      # previous version called sdkmanager before it existed, which is why the
+      # native job failed at this step.
+      - name: Set up Android SDK with NDK and CMake
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;27.0.12077973 cmake;3.22.1'
 
-      - name: Install NDK and CMake
+      - name: Verify the toolchain is present
         run: |
-          sdkmanager --install "ndk;27.0.12077973" "cmake;3.22.1" | tail -5
+          set -euo pipefail
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          sdkmanager --list_installed | grep -E "ndk;27|cmake;3.22" || {
+            echo "NDK or CMake missing"; exit 1;
+          }
 
       - name: Fetch pinned llama.cpp
         run: ./scripts/fetch-llama-cpp.sh

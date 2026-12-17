@@ -69,6 +69,9 @@ public:
     /** Removes the id and returns the engine, or nullptr if it was already gone. */
     static std::shared_ptr<Engine> take(jlong handle);
     static size_t size();
+    /** True once shutdown has begun; new loads are refused. */
+    static bool isShuttingDown();
+    static void beginShutdown();
     /** Drops every engine, waiting for in-flight generation.
      *  @return true only when every engine confirmed idle. */
     static bool clearAll();
@@ -77,6 +80,7 @@ private:
     static std::mutex mutex_;
     static std::unordered_map<jlong, std::shared_ptr<Engine>> engines_;
     static jlong next_id_;
+    static bool shutting_down_;
 };
 
 /** Waits until no generation is running on this engine. Returns false on timeout. */

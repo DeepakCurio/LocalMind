@@ -35,6 +35,7 @@ class LocalBackend(
                 backend = name,
                 durationMs = 0,
                 command = job.command,
+                terminated = true,
             )
         }
         val task = job.command.firstOrNull() ?: return unavailable(job, "No task given")

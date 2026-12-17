@@ -21,8 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,7 +68,7 @@ fun FilesScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Filled.ArrowBack,
+                        Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Up",
                         tint = LM.colors.text2,
                         modifier = Modifier.size(20.dp),
@@ -143,7 +143,7 @@ private fun FileRow(entry: FileEntry, onClick: () -> Unit) {
     ) {
         if (entry.isDirectory) {
             Icon(
-                Icons.Filled.Folder,
+                Icons.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = LM.colors.signal,
                 modifier = Modifier.size(18.dp),

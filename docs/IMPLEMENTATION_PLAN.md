@@ -126,7 +126,7 @@ listed under "needs a device".
 | Kotlin compile, all modules | `./gradlew :app:compileDebugKotlin` | BUILD SUCCESSFUL |
 | Unit tests | `./gradlew testDebugUnitTest` | 119 tests, 0 failures, 0 errors |
 | Native JNI compile | NDK 27 clang++ against llama.cpp v1.2.0 headers | 3 objects, 0 errors, 0 warnings |
-| APK packaging | `./gradlew :app:assembleDebug` | see below |
+| APK packaging | `./gradlew :app:assembleDebug` | **could not complete in the 1.6 GB build container**: `mergeExtDexDebug` is killed by the OOM killer at every heap size that fits (640m–950m). `material-icons-extended` was removed to cut the dex input; the remaining ceiling is the container, not the project. CI has 7 GB and runs this step. |
 
 The native check is what caught three real defects that a Kotlin-only build
 cannot see: `pthread_setaffinity_np` does not exist in bionic (now
@@ -135,6 +135,23 @@ leftover lambda was unused after the error paths were inlined.
 
 Not verified here: anything that needs a phone — model load, tokens/sec, peak
 RSS, thermal behaviour, WebView behaviour on a real page. See `BENCHMARKS.md`.
+
+## Hardening pass 2 (audit of `719727e`)
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Snapshot token was URL + element count | random snapshot ids, cleared on navigation, reload and DOM replacement |
+| 2 | No navigation identity | navigation sequence; a stale callback cannot complete a newer load |
+| 3 | `open()` could hang | 20 s bounded timeout, callback always cleared, HTTP errors fail the load |
+| 4 | Approval was a boolean, not a binding | one-time token bound to origin + snapshot + element + action, 120 s TTL |
+| 5 | Sensitive classification was shallow | password, OTP, 2FA, card, CVV, PIN, recovery, IBAN, UPI, Aadhaar/PAN + risky verbs (submit, send, pay, delete, upload) |
+| 6 | New engines could load during shutdown | registry refuses loads once shutdown begins; retry loop replaces a longer timeout |
+| 7 | Native CI failed at SDK setup | `setup-android` now installs NDK + CMake through its `packages` input, then verifies them |
+| 8 | Catalog had no immutable revision | `revision` field, used in the download URL; `pinned` requires revision + digest |
+| 9 | Local digest implied authenticity | documented and surfaced as "intact, not proof of upstream" |
+| 10 | Cancellation looked like termination | `terminated` flag; Termux reports "process may still run" |
+| 11 | Jobs left RUNNING after process death | `reconcileOnStart()` marks them UNKNOWN |
+| 12 | No browser security tests | 15 tests for classification, requirement and approval binding |
 
 ## Known gaps, stated plainly
 
