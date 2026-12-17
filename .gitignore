@@ -1,0 +1,21 @@
+# Gradle / Android
+.gradle/
+build/
+local.properties
+captures/
+.cxx/
+*.iml
+.idea/
+*.apk
+*.aab
+*.keystore
+!debug.keystore
+
+# Native build output
+core/inference/.cxx/
+obj/
+libs/llama.cpp/
+
+# OS noise
+.DS_Store
+Thumbs.db

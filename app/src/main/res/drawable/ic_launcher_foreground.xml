@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A single mark: the signal colour on near-black, no gradient, no glow. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#8FBFA3"
+        android:pathData="M54,30a6,6 0,1 0,0.1 0zM38,44h32a4,4 0,0 1,4 4v20a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-20a4,4 0,0 1,4 -4zM44,52v12h4v-12zM52,52v12h4v-12zM60,52v12h4v-12z" />
+</vector>

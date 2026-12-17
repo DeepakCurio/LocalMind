@@ -1,0 +1,79 @@
+package dev.localmind.tools
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DiffApplierTest {
+
+    private val original = """
+        fun loop(prompt: String) {
+          var ctx = assemble(prompt)
+          repeat(8) {
+            val out = engine.chat(ctx)
+            val call = out.toolCall ?: return out
+          }
+        }
+    """.trimIndent()
+
+    @Test
+    fun `a clean hunk applies and reports its counts`() {
+        val diff = """
+            @@ -1,5 +1,7 @@
+             fun loop(prompt: String) {
+               var ctx = assemble(prompt)
+               repeat(8) {
+                 val out = engine.chat(ctx)
+                 val call = out.toolCall ?: return out
+            +    val res = gate.check(call)
+            +    ctx += res.observe()
+               }
+             }
+        """.trimIndent()
+
+        val result = DiffApplier.apply(original, diff)
+        assertTrue(result is DiffApplier.Result.Applied)
+        result as DiffApplier.Result.Applied
+        assertEquals(2, result.added)
+        assertTrue(result.text.contains("val res = gate.check(call)"))
+    }
+
+    @Test
+    fun `a removal is applied`() {
+        val diff = """
+            @@ -1,3 +1,2 @@
+             fun loop(prompt: String) {
+            -  var ctx = assemble(prompt)
+               repeat(8) {
+        """.trimIndent()
+
+        val result = DiffApplier.apply(original, diff) as DiffApplier.Result.Applied
+        assertTrue(!result.text.contains("var ctx = assemble(prompt)"))
+    }
+
+    @Test
+    fun `context that does not exist is refused, not guessed`() {
+        val diff = """
+            @@ -1,3 +1,4 @@
+             fun somethingElse() {
+            +  println("x")
+             }
+        """.trimIndent()
+
+        val result = DiffApplier.apply(original, diff)
+        assertTrue(result is DiffApplier.Result.Failed)
+    }
+
+    @Test
+    fun `whitespace differences in context still match`() {
+        val diff = """
+            @@ -1,2 +1,3 @@
+            fun loop(prompt: String) {
+            +  // note
+              var ctx = assemble(prompt)
+        """.trimIndent()
+
+        val result = DiffApplier.apply(original, diff)
+        assertTrue(result is DiffApplier.Result.Applied)
+    }
+}

@@ -1,0 +1,490 @@
+package dev.localmind.ui.chat
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.localmind.ui.common.Divider
+import dev.localmind.ui.common.LMCard
+import dev.localmind.ui.common.SecondaryButton
+import dev.localmind.ui.common.PrimaryButton
+import dev.localmind.ui.common.StatePill
+import dev.localmind.ui.theme.LM
+
+@Composable
+fun ChatScreen(
+    state: ChatUiState,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+    onToggleThinking: () -> Unit,
+    onConfirm: (Boolean) -> Unit,
+    onPreview: (Boolean) -> Unit,
+    onUndo: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(state.rows.size, state.rows.lastOrNull()?.let { row ->
+        if (row is ChatRow.Assistant) row.text.length else 0
+    }) {
+        if (state.rows.isNotEmpty()) listState.animateScrollToItem(state.rows.lastIndex)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        ChatHeader(state, onOpenSettings)
+        Divider()
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (state.rows.isEmpty()) {
+                item { WelcomeBlock() }
+            }
+            items(state.rows, key = { it.id }) { row ->
+                when (row) {
+                    is ChatRow.User -> UserBubble(row.text)
+                    is ChatRow.Assistant -> AssistantBlock(row)
+                    is ChatRow.Notice -> Text(
+                        row.text,
+                        style = LM.type.caption,
+                        color = LM.colors.text3,
+                    )
+                }
+            }
+        }
+
+        state.pendingConfirm?.let { pending ->
+            ApprovalCard(
+                title = pending.reason,
+                detail = "${pending.call.name}  ${pending.call.argumentsJson.take(160)}",
+                confirmLabel = "Do it",
+                onConfirm = { onConfirm(true) },
+                onDecline = { onConfirm(false) },
+            )
+        }
+
+        state.pendingPreview?.let { pending ->
+            ApprovalCard(
+                title = "Review the change to ${pending.path.ifBlank { "file" }}",
+                detail = pending.preview.take(1200),
+                confirmLabel = "Apply patch",
+                onConfirm = { onPreview(true) },
+                onDecline = { onPreview(false) },
+                monospace = true,
+            )
+        }
+
+        state.error?.let { message ->
+            Text(
+                text = message,
+                style = LM.type.caption,
+                color = LM.colors.danger,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
+        }
+
+        if (state.undoAvailable) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("File written", style = LM.type.caption, color = LM.colors.text2)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Undo",
+                    style = LM.type.caption,
+                    color = LM.colors.signal,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onUndo() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        Composer(
+            state = state,
+            onInputChange = onInputChange,
+            onSend = onSend,
+            onStop = onStop,
+            onToggleThinking = onToggleThinking,
+        )
+    }
+}
+
+@Composable
+private fun ChatHeader(state: ChatUiState, onOpenSettings: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("LocalMind", style = LM.type.title, color = LM.colors.text)
+            Text(
+                text = if (state.streaming) {
+                    "step ${state.round} of ${state.totalRounds}"
+                } else {
+                    "${state.modelLabel} · ${state.memoryFreeMb} MB free"
+                },
+                style = LM.type.caption,
+                color = LM.colors.text3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        StatePill(
+            text = if (state.streaming) {
+                String.format("%.1f tok/s", state.tokensPerSecond)
+            } else {
+                "on-device"
+            },
+            tone = if (state.streaming) LM.colors.waiting else LM.colors.signal,
+        )
+        Spacer(Modifier.width(6.dp))
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .clickable { onOpenSettings() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Settings,
+                contentDescription = "Settings",
+                tint = LM.colors.text2,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WelcomeBlock() {
+    Column(Modifier.padding(top = 30.dp)) {
+        Text("Apna AI, phone ke andar.", style = LM.type.title, color = LM.colors.text)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Nothing leaves this device. Files, pages and code stay here — " +
+                "ask for a summary, a search, or a change to a file.",
+            style = LM.type.body,
+            color = LM.colors.text2,
+        )
+        Spacer(Modifier.height(22.dp))
+        LMCard {
+            Column {
+                Text("Try", style = LM.type.caption, color = LM.colors.text3)
+                Spacer(Modifier.height(8.dp))
+                listOf(
+                    "Downloads mein jo PDF hain, GST wala dhundo",
+                    "Q3 notes padho aur teen line ka summary banao",
+                    "Is folder ki files list karo",
+                ).forEach { line ->
+                    Text("·  $line", style = LM.type.body, color = LM.colors.text2)
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserBubble(text: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(LM.colors.surface2)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+        ) {
+            Text(text, style = LM.type.body, color = LM.colors.text)
+        }
+    }
+}
+
+@Composable
+private fun AssistantBlock(row: ChatRow.Assistant) {
+    Column(Modifier.fillMaxWidth()) {
+        if (row.reasoning.isNotBlank()) {
+            ReasoningBlock(row.reasoning, row.streaming && row.text.isBlank())
+        }
+        if (row.tools.isNotEmpty()) {
+            for (tool in row.tools) {
+                ToolCardRow(tool)
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        if (row.text.isNotBlank()) {
+            Text(row.text, style = LM.type.body, color = LM.colors.text)
+        } else if (row.streaming) {
+            Text("…", style = LM.type.body, color = LM.colors.text3)
+        }
+        row.stats?.let { stats ->
+            if (stats.tokens > 0) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    String.format(
+                        "%d tokens · %.1f tok/s · first token %.0f ms",
+                        stats.tokens, stats.tokensPerSecond, stats.timeToFirstTokenMs,
+                    ),
+                    style = LM.type.caption,
+                    color = LM.colors.text3,
+                )
+            }
+        }
+    }
+}
+
+/** Reasoning is collapsed by default: the user wants the answer, not the process. */
+@Composable
+private fun ReasoningBlock(reasoning: String, open: Boolean) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { expanded = !expanded }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (open) "Thinking…" else "Thought for ${reasoning.length} characters",
+                style = LM.type.caption,
+                color = LM.colors.text3,
+            )
+            Icon(
+                if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = null,
+                tint = LM.colors.text3,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .size(16.dp),
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Text(
+                reasoning,
+                style = LM.type.caption,
+                color = LM.colors.text2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, top = 4.dp, bottom = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolCardRow(tool: ToolRow) {
+    val tone = when (tool.status) {
+        ToolStatus.RUNNING -> LM.colors.waiting
+        ToolStatus.OK -> LM.colors.signal
+        ToolStatus.FAILED -> LM.colors.danger
+        ToolStatus.WAITING -> LM.colors.waiting
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, LM.colors.line, RoundedCornerShape(10.dp))
+            .background(LM.colors.surface)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(tone))
+        Spacer(Modifier.width(9.dp))
+        Column(Modifier.weight(1f)) {
+            Text(tool.name, style = LM.type.mono, color = LM.colors.text)
+            if (tool.summary.isNotBlank()) {
+                Text(
+                    tool.summary,
+                    style = LM.type.caption,
+                    color = LM.colors.text3,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (tool.durationMs > 0) {
+            Text("${tool.durationMs} ms", style = LM.type.caption, color = LM.colors.text3)
+        }
+    }
+}
+
+@Composable
+private fun ApprovalCard(
+    title: String,
+    detail: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDecline: () -> Unit,
+    monospace: Boolean = false,
+) {
+    LMCard(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+        Column {
+            Text(title, style = LM.type.heading, color = LM.colors.text)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                detail,
+                style = if (monospace) LM.type.mono else LM.type.body,
+                color = LM.colors.text2,
+                maxLines = 14,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton(confirmLabel, modifier = Modifier.weight(1f), onClick = onConfirm)
+                SecondaryButton("Rehne do", modifier = Modifier.weight(1f), onClick = onDecline)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Composer(
+    state: ChatUiState,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+    onToggleThinking: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+    ) {
+        if (state.attachments.isNotEmpty()) {
+            Text(
+                "Attached: " + state.attachments.joinToString(", ") { it.label },
+                style = LM.type.caption,
+                color = LM.colors.text3,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (state.thinkingEnabled) "Thinking on" else "Thinking off",
+                style = LM.type.caption,
+                color = if (state.thinkingEnabled) LM.colors.signal else LM.colors.text3,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .border(
+                        1.dp,
+                        if (state.thinkingEnabled) LM.colors.signal else LM.colors.line2,
+                        CircleShape,
+                    )
+                    .clickable { onToggleThinking() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, LM.colors.line2, RoundedCornerShape(14.dp))
+                .background(LM.colors.surface)
+                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Box(Modifier.weight(1f).heightIn(min = 32.dp)) {
+                if (state.input.isEmpty()) {
+                    Text("Kuch bhi poocho", style = LM.type.body, color = LM.colors.text3)
+                }
+                BasicTextField(
+                    value = state.input,
+                    onValueChange = onInputChange,
+                    textStyle = LM.type.body.copy(color = LM.colors.text),
+                    cursorBrush = SolidColor(LM.colors.signal),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 120.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (state.streaming) LM.colors.danger
+                        else if (state.input.isNotBlank()) LM.colors.signal
+                        else LM.colors.surface2,
+                    )
+                    .clickable {
+                        if (state.streaming) onStop() else onSend()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (state.streaming) Icons.Filled.Stop else Icons.Filled.ArrowUpward,
+                    contentDescription = if (state.streaming) "Stop" else "Send",
+                    tint = if (state.streaming || state.input.isNotBlank()) {
+                        LM.colors.canvas
+                    } else {
+                        LM.colors.text3
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
