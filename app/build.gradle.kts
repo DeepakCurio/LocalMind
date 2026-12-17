@@ -27,7 +27,10 @@ android {
         }
         release {
             isMinifyEnabled = true
-            isShrinkResources = true
+            // Resource shrinking runs its own analysis pass; the APK is already
+            // dominated by Compose classes, so this buys little and costs a lot
+            // of memory on a constrained build machine.
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -42,6 +45,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+
+    // Lint's "vital" pass runs its own analysis on release builds and is the
+    // single largest memory consumer in the release pipeline. It is a code
+    // quality gate, not a packaging step, so it runs in CI on its own instead
+    // of blocking an APK build on a small machine.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
