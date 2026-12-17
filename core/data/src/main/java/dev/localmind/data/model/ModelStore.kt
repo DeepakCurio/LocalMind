@@ -217,7 +217,11 @@ class ModelStore(private val context: Context) {
         var existing = if (partial.isFile) partial.length() else 0L
         var resumed = existing > 0
 
-        val builder = Request.Builder().url(entry.downloadUrl)
+        val builder = Request.Builder()
+            .url(entry.downloadUrl)
+            // Some hosts answer 403 to a bare OkHttp user agent.
+            .header("User-Agent", "LocalMind/1.0 (Android; on-device model download)")
+            .header("Accept", "*/*")
         if (existing > 0) builder.header("Range", "bytes=$existing-")
 
         try {

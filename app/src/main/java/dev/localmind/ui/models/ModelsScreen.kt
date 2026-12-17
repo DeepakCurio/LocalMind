@@ -50,6 +50,8 @@ fun ModelsScreen(
     onImport: (Uri, String) -> Unit,
     onUnload: () -> Unit,
     onDismissUnverified: () -> Unit,
+    onClearError: () -> Unit,
+    onRetry: () -> Unit,
     onDirectUrlChange: (String) -> Unit,
     onDownloadUrl: () -> Unit,
 ) {
@@ -89,23 +91,18 @@ fun ModelsScreen(
                 Spacer(Modifier.height(14.dp))
             }
 
-            state.needsUnverifiedConfirm?.let { entry ->
+            // A failed download must be impossible to miss: the message stays on
+            // screen until the next attempt, with the model that caused it.
+            state.error?.let { message ->
                 LMCard {
                     Column {
-                        Text("No checksum for this model", style = LM.type.heading, color = LM.colors.waiting)
+                        Text("Download failed", style = LM.type.heading, color = LM.colors.danger)
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            "${entry.label} has no recorded SHA-256, so the download cannot be " +
-                                "verified against a known-good artifact. Continue anyway?",
-                            style = LM.type.caption,
-                            color = LM.colors.text2,
-                        )
+                        Text(message, style = LM.type.caption, color = LM.colors.text2)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PrimaryButton("Download unverified", modifier = Modifier.weight(1f)) {
-                                onDownload(entry, true)
-                            }
-                            SecondaryButton("Cancel", modifier = Modifier.weight(1f), onClick = onDismissUnverified)
+                            PrimaryButton("Retry", modifier = Modifier.weight(1f), onClick = onRetry)
+                            SecondaryButton("Band karo", modifier = Modifier.weight(1f), onClick = onClearError)
                         }
                     }
                 }
@@ -267,6 +264,14 @@ private fun ModelCardView(
                         String.format(Locale.ENGLISH, "%s · %.2f GB · %s", card.entry.quant, card.entry.sizeGb, card.entry.role.name.lowercase()),
                         style = LM.type.caption,
                         color = LM.colors.text3,
+                    )
+                    // The exact URL, so a 404 is diagnosable instead of mysterious.
+                    Text(
+                        card.entry.downloadUrl,
+                        style = LM.type.caption,
+                        color = LM.colors.text3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(

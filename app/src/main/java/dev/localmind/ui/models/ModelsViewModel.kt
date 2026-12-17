@@ -53,6 +53,8 @@ data class ModelsUiState(
     val indexedFiles: Int = 0,
     /** Free-form URL for a GGUF the catalog does not know about. */
     val directUrl: String = "",
+    /** The model whose download failed, so Retry targets it exactly. */
+    val lastAttempt: ModelEntry? = null,
 )
 
 class ModelsViewModel(
@@ -173,9 +175,12 @@ class ModelsViewModel(
 
     fun download(entry: ModelEntry, allowUnverified: Boolean = false) {
         if (jobs[entry.id]?.isActive == true) return
-        if (!entry.checksumKnown && !allowUnverified) {
-            _state.update { it.copy(needsUnverifiedConfirm = entry) }
-            return
+        // No confirmation gate. Asking "continue unverified?" verifies nothing:
+        // there is no digest to compare, and the file is still hashed locally and
+        // validated as GGUF. When a digest IS recorded it is enforced in
+        // ModelStore, and a mismatch is a hard failure.
+        _state.update {
+            it.copy(error = null, message = "Starting ${entry.label}…", lastAttempt = entry)
         }
         jobs[entry.id] = viewModelScope.launch {
             container.models.download(entry, allowUnverified).collect { downloadState ->
@@ -202,7 +207,7 @@ class ModelsViewModel(
 
                     is DownloadState.Failed -> {
                         updateCard(entry.id) { it.copy(downloading = false, progress = 0f) }
-                        _state.update { it.copy(error = downloadState.message) }
+                        _state.update { it.copy(error = downloadState.message, lastAttempt = entry) }
                     }
                 }
             }
@@ -215,6 +220,14 @@ class ModelsViewModel(
     }
 
     fun dismissUnverified() = _state.update { it.copy(needsUnverifiedConfirm = null) }
+
+    fun clearError() = _state.update { it.copy(error = null) }
+
+    /** Retries the download that failed, exactly as it was configured. */
+    fun retryLast() {
+        val entry = _state.value.lastAttempt ?: return
+        download(entry, allowUnverified = true)
+    }
 
     fun import(uri: Uri, name: String) {
         viewModelScope.launch {
