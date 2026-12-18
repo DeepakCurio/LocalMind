@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -23,6 +24,8 @@ private val Context.settingsStore: DataStore<Preferences> by preferencesDataStor
 data class AppSettings(
     val activeModelFile: String? = null,
     val contextSize: Int = DEFAULT_CONTEXT,
+    /** File names the user accepted without a pinned checksum. Asked once. */
+    val unverifiedConsent: Set<String> = emptySet(),
     val gpuLayers: Int = 0,
     val temperature: Float = 0.7f,
     val thinkingEnabled: Boolean = false,
@@ -63,6 +66,7 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val activeModel = stringPreferencesKey("active_model")
         val contextSize = intPreferencesKey("context_size")
+        val unverifiedConsent = stringSetPreferencesKey("unverified_consent")
         val gpuLayers = intPreferencesKey("gpu_layers")
         val temperature = floatPreferencesKey("temperature")
         val thinking = booleanPreferencesKey("thinking")
@@ -85,6 +89,7 @@ class SettingsRepository(private val context: Context) {
         AppSettings(
             activeModelFile = prefs[Keys.activeModel],
             contextSize = prefs[Keys.contextSize] ?: AppSettings.DEFAULT_CONTEXT,
+            unverifiedConsent = prefs[Keys.unverifiedConsent] ?: emptySet(),
             gpuLayers = prefs[Keys.gpuLayers] ?: 0,
             temperature = prefs[Keys.temperature] ?: 0.7f,
             thinkingEnabled = prefs[Keys.thinking] ?: false,
@@ -108,6 +113,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setActiveModel(fileName: String?) = edit { it[Keys.activeModel] = fileName ?: "" }
     suspend fun setContextSize(size: Int) = edit { it[Keys.contextSize] = size.coerceIn(1024, 4096) }
+
+    /**
+     * Remembers that the user accepted this file without a pinned checksum, so
+     * the question is asked once instead of on every tap.
+     */
+    suspend fun setUnverifiedConsent(fileName: String) = edit { prefs ->
+        prefs[Keys.unverifiedConsent] = (prefs[Keys.unverifiedConsent] ?: emptySet()) + fileName
+    }
     suspend fun setGpuLayers(layers: Int) = edit { it[Keys.gpuLayers] = layers.coerceIn(0, 99) }
     suspend fun setTemperature(value: Float) = edit { it[Keys.temperature] = value.coerceIn(0f, 1.5f) }
     suspend fun setThinking(enabled: Boolean) = edit { it[Keys.thinking] = enabled }

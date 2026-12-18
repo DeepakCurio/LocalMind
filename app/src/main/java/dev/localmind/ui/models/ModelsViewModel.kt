@@ -28,7 +28,9 @@ data class ModelCardState(
     val downloading: Boolean = false,
     val progress: Float = 0f,
     val bytes: Long = 0,
+    val total: Long = 0,
     val speed: Long = 0,
+    val stage: DownloadState.Stage? = null,
     val budget: ResourceManager.Budget? = null,
 )
 
@@ -55,6 +57,10 @@ data class ModelsUiState(
     val directUrl: String = "",
     /** The model whose download failed, so Retry targets it exactly. */
     val lastAttempt: ModelEntry? = null,
+    /** Waiting for the user to accept an artifact with no pinned checksum. */
+    val consentEntry: ModelEntry? = null,
+    /** Where the last attempt stopped, for the banner. */
+    val failureStage: DownloadState.Stage? = null,
 )
 
 class ModelsViewModel(
@@ -175,12 +181,29 @@ class ModelsViewModel(
 
     fun download(entry: ModelEntry, allowUnverified: Boolean = false) {
         if (jobs[entry.id]?.isActive == true) return
-        // No confirmation gate. Asking "continue unverified?" verifies nothing:
-        // there is no digest to compare, and the file is still hashed locally and
-        // validated as GGUF. When a digest IS recorded it is enforced in
-        // ModelStore, and a mismatch is a hard failure.
+        // Consent is asked BEFORE any byte is requested. Asking after a full
+        // transfer is what made every unverified download fail after 1.3 GB.
+        if (entry.sha256 == null && !allowUnverified) {
+            viewModelScope.launch {
+                val remembered = container.settings.current().unverifiedConsent.contains(entry.fileName)
+                if (remembered) {
+                    download(entry, allowUnverified = true)
+                } else {
+                    _state.update {
+                        it.copy(consentEntry = entry, error = null, lastAttempt = entry)
+                    }
+                }
+            }
+            return
+        }
         _state.update {
-            it.copy(error = null, message = "Starting ${entry.label}…", lastAttempt = entry)
+            it.copy(
+                error = null,
+                message = "Starting ${entry.label}…",
+                lastAttempt = entry,
+                consentEntry = null,
+                failureStage = null,
+            )
         }
         jobs[entry.id] = viewModelScope.launch {
             container.models.download(entry, allowUnverified).collect { downloadState ->
@@ -190,11 +213,23 @@ class ModelsViewModel(
                             downloading = true,
                             progress = downloadState.fraction,
                             bytes = downloadState.bytes,
+                            total = downloadState.total,
                             speed = downloadState.bytesPerSecond,
+                            stage = downloadState.stage,
                         )
                     }
 
-                    is DownloadState.Verifying -> updateCard(entry.id) { it.copy(downloading = true, progress = 1f) }
+                    is DownloadState.Verifying -> updateCard(entry.id) {
+                        it.copy(downloading = true, progress = 1f, stage = downloadState.stage)
+                    }
+
+                    is DownloadState.Validating -> updateCard(entry.id) {
+                        it.copy(downloading = true, progress = 1f, stage = downloadState.stage)
+                    }
+
+                    is DownloadState.Installing -> updateCard(entry.id) {
+                        it.copy(downloading = true, progress = 1f, stage = downloadState.stage)
+                    }
 
                     is DownloadState.Done -> {
                         updateCard(entry.id) { it.copy(downloading = false, progress = 1f) }
@@ -206,8 +241,26 @@ class ModelsViewModel(
                     }
 
                     is DownloadState.Failed -> {
-                        updateCard(entry.id) { it.copy(downloading = false, progress = 0f) }
-                        _state.update { it.copy(error = downloadState.message, lastAttempt = entry) }
+                        updateCard(entry.id) {
+                            it.copy(downloading = false, progress = 0f, stage = downloadState.stage)
+                        }
+                        _state.update {
+                            it.copy(
+                                // No stale "Starting…" left behind a failure.
+                                message = null,
+                                error = downloadState.message,
+                                lastAttempt = entry,
+                                failureStage = downloadState.stage,
+                                consentEntry = if (downloadState.consentRequired) entry else null,
+                            )
+                        }
+                    }
+
+                    is DownloadState.Cancelled -> {
+                        updateCard(entry.id) {
+                            it.copy(downloading = false, progress = 0f, stage = DownloadState.Stage.CANCELLED)
+                        }
+                        _state.update { it.copy(message = "Download cancelled", error = null) }
                     }
                 }
             }
@@ -222,6 +275,17 @@ class ModelsViewModel(
     fun dismissUnverified() = _state.update { it.copy(needsUnverifiedConfirm = null) }
 
     fun clearError() = _state.update { it.copy(error = null) }
+
+    /** Accepts an unverified artifact and starts the transfer. Remembered per file. */
+    fun acceptUnverified() {
+        val entry = _state.value.consentEntry ?: return
+        viewModelScope.launch {
+            container.settings.setUnverifiedConsent(entry.fileName)
+            download(entry, allowUnverified = true)
+        }
+    }
+
+    fun declineUnverified() = _state.update { it.copy(consentEntry = null) }
 
     /** Retries the download that failed, exactly as it was configured. */
     fun retryLast() {

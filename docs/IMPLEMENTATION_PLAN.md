@@ -153,6 +153,27 @@ RSS, thermal behaviour, WebView behaviour on a real page. See `BENCHMARKS.md`.
 | 11 | Jobs left RUNNING after process death | `reconcileOnStart()` marks them UNKNOWN |
 | 12 | No browser security tests | 15 tests for classification, requirement and approval binding |
 
+## Download pipeline pass (audit of `181fa6d`)
+
+| # | Root cause | Fix |
+|---|---|---|
+| 1 | `allowUnverified` was checked **after** the transfer, so a model with no pinned digest downloaded 1.3 GB and was then deleted — a download that could never succeed | consent is checked before the first byte; after a consented transfer the file is hashed locally, validated as GGUF and installed |
+| 2 | One `Failed(message)` with no stage or category | `DownloadState` carries a stage (connecting, downloading, resuming, verifying, validating, installing, completed, failed, cancelled) and a category (network, http, storage, integrity, format, architecture, consent) |
+| 3 | A 200 response carrying an HTML error page was saved as a model | content-type check before writing, and the GGUF magic check rejects it as FORMAT |
+| 4 | Redirects were followed blindly, up to OkHttp's default 20 | `SourceUrlPolicy` + hand-followed redirects: https only, no credentials, no private/loopback/metadata hosts, max 5 hops, every hop validated |
+| 5 | Resume could splice two different files | `If-Range` with the stored ETag, and `Content-Range` start verified against the partial size |
+| 6 | Retry offered for failures retrying cannot fix | `Failed.retryable` is false for integrity, format and architecture failures |
+| 7 | "Starting…" stayed on screen after a failure | the message is cleared when a failure is recorded |
+| 8 | Consent was asked on every tap | stored per file in settings, so it is asked once |
+
+Tests: 172 unit tests pass, including `SourceUrlPolicyTest`, `DownloadStateTest`,
+`ModelCatalogValidationTest` and `ModelFileRejectionTest` (HTML, JSON, empty,
+truncated and metadata-free files).
+
+**Not verified:** a real download against a live host, and a real model load.
+Hugging Face is not reachable from the build machine, so the catalog URL is
+still unverified; the app now reports the exact HTTP status instead of guessing.
+
 ## Known gaps, stated plainly
 
 1. No device has run this. The Kotlin compiles, resources merge, dexing passes,

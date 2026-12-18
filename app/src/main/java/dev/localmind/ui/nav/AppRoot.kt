@@ -252,6 +252,8 @@ fun AppRoot(container: AppContainer) {
                         onDismissUnverified = modelsVm::dismissUnverified,
                         onClearError = modelsVm::clearError,
                         onRetry = modelsVm::retryLast,
+                        onAcceptUnverified = modelsVm::acceptUnverified,
+                        onDeclineUnverified = modelsVm::declineUnverified,
                         onDirectUrlChange = modelsVm::onDirectUrlChange,
                         onDownloadUrl = { modelsVm.downloadFromUrl(modelsState.directUrl) },
                     )

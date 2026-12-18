@@ -52,6 +52,8 @@ fun ModelsScreen(
     onDismissUnverified: () -> Unit,
     onClearError: () -> Unit,
     onRetry: () -> Unit,
+    onAcceptUnverified: () -> Unit,
+    onDeclineUnverified: () -> Unit,
     onDirectUrlChange: (String) -> Unit,
     onDownloadUrl: () -> Unit,
 ) {
@@ -86,6 +88,30 @@ fun ModelsScreen(
                             style = LM.type.caption,
                             color = LM.colors.text2,
                         )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            // Consent is asked before any byte is downloaded, and remembered, so
+            // the same model never asks twice.
+            state.consentEntry?.let { entry ->
+                LMCard {
+                    Column {
+                        Text("Checksum not recorded", style = LM.type.heading, color = LM.colors.waiting)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "${entry.label} has no pinned SHA-256. The file will be hashed " +
+                                "locally and must parse as GGUF with the right architecture, but " +
+                                "that proves it is intact, not that it matches the upstream artifact.",
+                            style = LM.type.caption,
+                            color = LM.colors.text2,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryButton("Download anyway", modifier = Modifier.weight(1f), onClick = onAcceptUnverified)
+                            SecondaryButton("Cancel", modifier = Modifier.weight(1f), onClick = onDeclineUnverified)
+                        }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -276,7 +302,12 @@ private fun ModelCardView(
                 }
                 Text(
                     when {
-                        card.downloading -> String.format(Locale.ENGLISH, "%.0f%%", card.progress * 100)
+                        card.downloading -> when (card.stage) {
+                            dev.localmind.data.model.DownloadState.Stage.VERIFYING_CHECKSUM -> "checking"
+                            dev.localmind.data.model.DownloadState.Stage.VALIDATING_GGUF -> "validating"
+                            dev.localmind.data.model.DownloadState.Stage.INSTALLING -> "installing"
+                            else -> String.format(Locale.ENGLISH, "%.0f%%", card.progress * 100)
+                        }
                         card.installed -> card.integrity?.name?.lowercase() ?: "installed"
                         !card.entry.checksumKnown -> "no checksum"
                         else -> ""
@@ -334,10 +365,19 @@ private fun ModelCardView(
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        String.format(
-                            Locale.ENGLISH, "%.1f MB/s · %.0f MB of %.0f MB",
-                            card.speed / 1048576.0, card.bytes / 1048576.0, card.entry.sizeBytes / 1048576.0,
-                        ),
+                        buildString {
+                            // The stage first: "connecting" and "installing" have no
+                            // meaningful speed, and a percentage alone hides that.
+                            append(card.stage?.name?.lowercase()?.replace('_', ' ') ?: "downloading")
+                            append(
+                                String.format(
+                                    Locale.ENGLISH, " · %.1f MB/s · %.0f of %.0f MB",
+                                    card.speed / 1048576.0,
+                                    card.bytes / 1048576.0,
+                                    (if (card.total > 0) card.total else card.entry.sizeBytes) / 1048576.0,
+                                ),
+                            )
+                        },
                         style = LM.type.caption,
                         color = LM.colors.text3,
                         modifier = Modifier.weight(1f),
