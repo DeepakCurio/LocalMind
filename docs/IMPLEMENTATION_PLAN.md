@@ -28,7 +28,7 @@ listed under "needs a device".
 
 ## Phase 2 — Model catalog and resource manager
 
-- [x] Qwen3.5-2B Instruct Q4_K_M is the default
+- [x] Qwen3.5-2B Q4_K_M is the default, pinned to a revision and a SHA-256
 - [x] Heretic removed as a recommendation
 - [x] SHA-256 + GGUF header/architecture validation on install
 - [x] Resumable download (Range), atomic install, `.part` cleanup

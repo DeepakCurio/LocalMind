@@ -39,4 +39,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
     testImplementation("junit:junit:4.13.2")
+    // A real HTTP server on a real socket, so the download pipeline is tested
+    // against 206/Range, redirects, dropped bodies and HTML error pages rather
+    // than against a mock of our own client.
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

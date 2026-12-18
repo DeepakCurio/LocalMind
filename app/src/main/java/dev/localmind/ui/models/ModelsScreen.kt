@@ -127,8 +127,16 @@ fun ModelsScreen(
                         Text(message, style = LM.type.caption, color = LM.colors.text2)
                         Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PrimaryButton("Retry", modifier = Modifier.weight(1f), onClick = onRetry)
-                            SecondaryButton("Band karo", modifier = Modifier.weight(1f), onClick = onClearError)
+                            // Retry is offered only when the same artifact could
+                            // plausibly arrive intact next time. A wrong digest or
+                            // a wrong architecture fails identically on every
+                            // attempt, so the button would be a lie.
+                            if (state.failureRetryable) {
+                                PrimaryButton("Retry", modifier = Modifier.weight(1f), onClick = onRetry)
+                                SecondaryButton("Band karo", modifier = Modifier.weight(1f), onClick = onClearError)
+                            } else {
+                                PrimaryButton("Band karo", modifier = Modifier.fillMaxWidth(), onClick = onClearError)
+                            }
                         }
                     }
                 }

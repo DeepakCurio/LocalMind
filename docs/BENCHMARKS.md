@@ -22,8 +22,8 @@ header.
 
 | Field | Value |
 |---|---|
-| File | Qwen3.5-2B-Instruct-Q4_K_M.gguf |
-| Size | ~1.3 GB (verify with `scripts/verify-model.sh`) |
+| File | Qwen3.5-2B-Q4_K_M.gguf (`unsloth/Qwen3.5-2B-GGUF` @ `f6d5376`) |
+| Size | 1,280,835,840 bytes (verify with `scripts/verify-model.sh`) |
 | SHA-256 | _not pinned yet_ |
 | Context | 2048 (default) / 4096 (after validation) |
 | Backend | CPU, 4 big cores (Vulkan untested) |

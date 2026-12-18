@@ -17,7 +17,6 @@ object ModelManifest {
     private const val MAGIC = 0x46554747 // "GGUF" little endian
     private const val MAX_KV = 200_000
     private const val MAX_STRING = 1 shl 20
-    private const val MAX_ARRAY = 1 shl 20
 
     data class Manifest(
         val version: Int,
@@ -149,21 +148,13 @@ object ModelManifest {
             9 -> {
                 val elementType = readUInt32(input)
                 val count = readUInt64(input)
-                if (count > MAX_ARRAY) return null
-                // Only string arrays are interesting to us; skip the rest cheaply.
-                if (elementType == 8) {
-                    (0 until count.toInt()).map { readString(input) }
-                } else {
-                    val elementSize = when (elementType) {
-                        0, 1, 7 -> 1
-                        2, 3 -> 2
-                        4, 5, 6 -> 4
-                        10, 11, 12 -> 8
-                        else -> return null
-                    }
-                    skipFully(input, count * elementSize)
-                    null
-                }
+                // Nothing we read lives inside an array, and the token table is
+                // ~250k entries: materialising it on every header parse was
+                // pure garbage. Skip it, but skip exactly, because a half-skipped
+                // array desynchronises the rest of the header and the next key
+                // read is garbage that still "parses".
+                skipArray(input, elementType, count)
+                null
             }
             10 -> readUInt64(input)
             11 -> readUInt64(input)
@@ -185,12 +176,43 @@ object ModelManifest {
         return String(bytes, Charsets.UTF_8)
     }
 
+    /**
+     * Skips one GGUF array without allocating it.
+     *
+     * A silent return on EOF, or on an element type we do not know, used to leave
+     * the stream mid-array; every later key was then read from the wrong offset.
+     * Failing here turns that into "not a usable GGUF", which is what it is.
+     */
+    private fun skipArray(input: InputStream, elementType: Int, count: Long) {
+        if (count < 0) throw java.io.IOException("Array claims $count elements")
+        if (elementType == 8) {
+            var index = 0L
+            while (index < count) {
+                val length = readUInt64(input)
+                if (length < 0 || length > MAX_STRING) {
+                    throw java.io.IOException("Array element $index claims $length bytes")
+                }
+                skipFully(input, length)
+                index++
+            }
+            return
+        }
+        val elementSize = when (elementType) {
+            0, 1, 7 -> 1
+            2, 3 -> 2
+            4, 5, 6 -> 4
+            10, 11, 12 -> 8
+            else -> throw java.io.IOException("Unknown array element type $elementType")
+        }
+        skipFully(input, count * elementSize)
+    }
+
     private fun skipFully(input: InputStream, count: Long) {
         var remaining = count
         val buffer = ByteArray(8192)
         while (remaining > 0) {
             val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-            if (read <= 0) return
+            if (read <= 0) throw java.io.EOFException("Header ended $remaining bytes early")
             remaining -= read
         }
     }

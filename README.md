@@ -14,7 +14,7 @@ inspect → plan → patch → approve → execute → verify.
 
 | Capability | State |
 |---|---|
-| On-device inference (llama.cpp, Qwen3.5-2B Q4_K_M) | Implemented, pinned engine |
+| On-device inference (llama.cpp, Qwen3.5-2B Q4_K_M) | Implemented, pinned engine and pinned artifact |
 | Workspace picker (SAF, persisted grant) | Implemented |
 | Project index: type, files, languages, entry points | Implemented |
 | File read with line ranges, search, symbol search | Implemented |
@@ -59,7 +59,8 @@ That is a UI-only APK — it cannot run a model.
 ## First run
 
 1. **Onboarding** — choose one folder (the workspace) and download the model.
-2. **Models** — `Qwen3.5-2B Instruct Q4_K_M`, ~1.3 GB. The download is resumable,
+2. **Models** — `Qwen3.5-2B-Q4_K_M.gguf` (1,280,835,840 bytes), pinned to
+   `unsloth/Qwen3.5-2B-GGUF` at revision `f6d5376` with a recorded SHA-256. The download is resumable,
    checked against SHA-256 when a digest is recorded, GGUF-validated, then
    installed atomically. If no digest is recorded the app asks before accepting
    an unverified file.

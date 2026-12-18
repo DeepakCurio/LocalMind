@@ -2,7 +2,7 @@
 
 ## The one model
 
-**Qwen3.5-2B Instruct, GGUF Q4_K_M** (~1.3 GB). One model, one download, one
+**Qwen3.5-2B, GGUF Q4_K_M** (1,280,835,840 bytes). One model, one download, one
 benchmark target.
 
 Why 2B and not 4B:
@@ -32,8 +32,8 @@ tested.
 
 | Model | Role | Decision |
 |---|---|---|
-| Qwen3.5-2B Instruct Q4_K_M | main local agent | shipped |
-| Qwen3.5-4B Instruct Q4_K_M | higher quality, needs RAM | offered, never default |
+| Qwen3.5-2B Q4_K_M | main local agent | shipped, pinned |
+| Qwen3.5-4B Q4_K_M | higher quality, needs RAM | offered, pinned, never default |
 | Qwen3.5-0.8B Instruct Q4 | low-memory fallback | add only after a benchmark |
 | Qwen2.5-Coder-1.5B Instruct Q4 | coding comparison | benchmark, do not load alongside |
 | Heretic / abliterated variants | experiment | not shipped |
@@ -41,10 +41,40 @@ tested.
 One model loaded at a time. A second download is allowed; a second *loaded* model
 is not.
 
+## Where the artifact comes from
+
+Both shipped entries point at `unsloth/*-GGUF`, the community GGUF build of the
+official `Qwen/Qwen3.5-*` weights. The Qwen organisation does not publish a GGUF
+repository for 3.5, so `Qwen/Qwen3.5-2B-GGUF` is not a valid source and a
+download from it answers 401.
+
+Each entry records:
+
+| Field | Value for the recommended model | How it was checked |
+|---|---|---|
+| `fileName` | `Qwen3.5-2B-Q4_K_M.gguf` | the repository's file listing |
+| `sizeBytes` | `1_280_835_840` | the file was downloaded in full and measured |
+| `sha256` | `aaf42c8b…699223` | Hugging Face's LFS digest, matched by hashing the whole file locally |
+| `revision` | `f6d5376be1edb4d416d56da11e5397a961aca8ae` | the repository's commit sha, not a branch |
+| `architecture` | `qwen35` | `general.architecture` read out of that file's GGUF header |
+
+`qwen35` and not `qwen3`: the pinned llama.cpp maps `LLM_ARCH_QWEN35` to
+`"qwen35"`, and an entry that claimed `qwen3` was rejected by the architecture
+gate on every correctly downloaded copy.
+
+`ModelArtifactTest` re-checks all of this against a real file:
+
+```bash
+./gradlew :core:data:testDebugUnitTest --tests '*ModelArtifactTest*' \
+  -Dlocalmind.modelFile=/path/to/Qwen3.5-2B-Q4_K_M.gguf
+```
+
+It skips when the property is absent, so a skip is never a pass.
+
 ## Checksums
 
-`ModelEntry.sha256` is `null` for every entry until a human verifies the exact
-artifact. A null digest is never treated as fine:
+`ModelEntry.sha256` is `null` only for entries that have not been verified. A
+null digest is never treated as fine:
 
 1. the download completes into `<name>.part`,
 2. SHA-256 is computed and compared (when a digest is recorded),

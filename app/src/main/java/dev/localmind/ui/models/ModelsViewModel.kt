@@ -61,6 +61,12 @@ data class ModelsUiState(
     val consentEntry: ModelEntry? = null,
     /** Where the last attempt stopped, for the banner. */
     val failureStage: DownloadState.Stage? = null,
+    /**
+     * False when retrying the same artifact cannot help — a wrong digest, a
+     * wrong architecture, a host serving a different file. The banner hides
+     * Retry instead of offering a button that is certain to fail again.
+     */
+    val failureRetryable: Boolean = true,
 )
 
 class ModelsViewModel(
@@ -106,6 +112,9 @@ class ModelsViewModel(
     private fun rebuild() {
         val installed = container.models.installed()
         val entries = ModelCatalog.all()
+        // A card built from a pasted URL is not in the catalog. Dropping it here
+        // is what made a direct-URL download show no progress at all.
+        val adHoc = _state.value.cards.filter { card -> entries.none { it.id == card.entry.id } }
         val cards = entries.map { entry ->
             val existing = _state.value.cards.firstOrNull { it.entry.id == entry.id }
             val file = installed.firstOrNull { it.name == entry.fileName }
@@ -118,7 +127,9 @@ class ModelsViewModel(
                 downloading = existing?.downloading ?: false,
                 progress = existing?.progress ?: 0f,
                 bytes = existing?.bytes ?: 0L,
+                total = existing?.total ?: 0L,
                 speed = existing?.speed ?: 0L,
+                stage = existing?.stage,
                 budget = container.resources.budget(
                     manifest = manifest,
                     fileBytes = entry.sizeBytes,
@@ -127,7 +138,7 @@ class ModelsViewModel(
                 ),
             )
         }
-        _state.update { it.copy(cards = cards, installed = installed, needsUnverifiedConfirm = null) }
+        _state.update { it.copy(cards = cards + adHoc, installed = installed) }
     }
 
     /**
@@ -196,16 +207,19 @@ class ModelsViewModel(
             }
             return
         }
-        _state.update {
-            it.copy(
+        _state.update { current ->
+            val known = current.cards.any { it.entry.id == entry.id }
+            current.copy(
                 error = null,
                 message = "Starting ${entry.label}…",
                 lastAttempt = entry,
                 consentEntry = null,
                 failureStage = null,
+                failureRetryable = true,
+                cards = if (known) current.cards else current.cards + ModelCardState(entry = entry),
             )
         }
-        jobs[entry.id] = viewModelScope.launch {
+        val job = viewModelScope.launch {
             container.models.download(entry, allowUnverified).collect { downloadState ->
                 when (downloadState) {
                     is DownloadState.Progress -> updateCard(entry.id) {
@@ -251,6 +265,7 @@ class ModelsViewModel(
                                 error = downloadState.message,
                                 lastAttempt = entry,
                                 failureStage = downloadState.stage,
+                                failureRetryable = downloadState.retryable,
                                 consentEntry = if (downloadState.consentRequired) entry else null,
                             )
                         }
@@ -265,11 +280,20 @@ class ModelsViewModel(
                 }
             }
         }
+        jobs[entry.id] = job
+        job.invokeOnCompletion { jobs.remove(entry.id) }
     }
 
+    /**
+     * Stops the transfer by cancelling the HTTP call, not by killing the
+     * coroutine: a blocked socket read does not notice a coroutine cancel, and
+     * the flow has to be allowed to run its own cleanup and report Cancelled.
+     */
     fun cancelDownload(entry: ModelEntry) {
-        jobs.remove(entry.id)?.cancel()
-        updateCard(entry.id) { it.copy(downloading = false) }
+        container.models.cancelDownload(entry.fileName)
+        updateCard(entry.id) {
+            it.copy(downloading = false, progress = 0f, stage = DownloadState.Stage.CANCELLED)
+        }
     }
 
     fun dismissUnverified() = _state.update { it.copy(needsUnverifiedConfirm = null) }
@@ -287,15 +311,30 @@ class ModelsViewModel(
 
     fun declineUnverified() = _state.update { it.copy(consentEntry = null) }
 
-    /** Retries the download that failed, exactly as it was configured. */
+    /**
+     * Retries the download that failed, exactly as it was configured.
+     *
+     * Consent is *not* forced here. It used to be, so pressing Retry on the
+     * "no checksum recorded" banner started an unverified transfer without the
+     * user ever accepting one. Consent that was already given is remembered in
+     * settings, so a retry still proceeds without asking twice.
+     */
     fun retryLast() {
         val entry = _state.value.lastAttempt ?: return
-        download(entry, allowUnverified = true)
+        download(entry, allowUnverified = false)
     }
 
     fun import(uri: Uri, name: String) {
         viewModelScope.launch {
-            container.models.importFromUri(uri, name)
+            // importFromUri replaces its target, so a fixed name meant a second
+            // import silently destroyed the first model.
+            val target = if (container.models.exists(name)) {
+                val stamp = System.currentTimeMillis()
+                name.removeSuffix(".gguf").removeSuffix(".GGUF") + "-" + stamp + ".gguf"
+            } else {
+                name
+            }
+            container.models.importFromUri(uri, target)
                 .onSuccess { file ->
                     container.settings.setActiveModel(file.name)
                     _state.update { it.copy(message = "${file.name} imported") }
@@ -387,6 +426,13 @@ class ModelsViewModel(
                 )
             }.onSuccess {
                 container.settings.setActiveModel(fileName)
+                // Without this the process can be reclaimed with the model still
+                // resident: ChatViewModel only starts the service when *it* does
+                // the loading, and it skips that when a model is already loaded.
+                dev.localmind.service.InferenceService.start(
+                    appContext,
+                    "$fileName loaded, ${container.probe.memory().availableMb} MB free",
+                )
                 _state.update { s -> s.copy(loadingModel = false, message = "$fileName loaded") }
             }.onFailure { error ->
                 _state.update { s -> s.copy(loadingModel = false, error = error.message ?: "Load failed") }
@@ -397,8 +443,14 @@ class ModelsViewModel(
 
     fun delete(fileName: String) {
         viewModelScope.launch {
-            container.engine.unload()
-            dev.localmind.service.InferenceService.stop(appContext)
+            // Deleting a model that is not the loaded one used to unload the live
+            // model and stop its service as a side effect.
+            val loaded = container.settings.current().activeModelFile
+            if (fileName == loaded) {
+                container.engine.unload()
+                dev.localmind.service.InferenceService.stop(appContext)
+                container.settings.setActiveModel("")
+            }
             container.models.delete(fileName)
             _state.update { it.copy(message = "$fileName deleted") }
             refresh()
