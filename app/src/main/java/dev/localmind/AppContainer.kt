@@ -17,9 +17,13 @@ import dev.localmind.data.files.FileStore
 import dev.localmind.data.files.TrashStore
 import dev.localmind.data.files.UndoStore
 import dev.localmind.data.memory.MemoryRepository
+import dev.localmind.data.model.ModelCatalog
 import dev.localmind.data.model.ModelStore
 import dev.localmind.data.settings.SettingsRepository
 import dev.localmind.inference.LlamaEngine
+import dev.localmind.inference.ModelCompatibility
+import dev.localmind.inference.ModelManifest
+import dev.localmind.inference.ModelRuntime
 import dev.localmind.platform.AndroidSharer
 import dev.localmind.platform.WebViewController
 import dev.localmind.tools.ApprovalContext
@@ -59,6 +63,7 @@ import dev.localmind.tools.project.ProjectIndexer
 import dev.localmind.tools.project.ProjectInfoTool
 import dev.localmind.tools.project.SymbolSearchTool
 import dev.localmind.tools.text.TextExtract
+import dev.localmind.service.InferenceService
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -91,6 +96,64 @@ class AppContainer(context: Context) {
 
     // --- inference --------------------------------------------------------
     val engine = LlamaEngine()
+
+    /**
+     * The one authority on whether a model is loaded.
+     *
+     * Both screens load through this, a repeated Load is a no-op, and a finished
+     * download installs the file without loading it. The service start/stop sits
+     * here because it is the only place that knows a load actually succeeded.
+     */
+    val modelRuntime = ModelRuntime(
+        engine = engine,
+        files = models,
+        availableRamMb = { probe.memory().availableMb },
+        backendAvailable = { engine.engineAvailable },
+        blockers = { fileName, manifest -> modelBlockers(fileName, manifest) },
+        onLoaded = { fileName ->
+            InferenceService.start(
+                appContext,
+                "$fileName loaded, ${probe.memory().availableMb} MB free",
+            )
+        },
+        onUnloaded = { InferenceService.stop(appContext) },
+    )
+
+    /**
+     * Refusals the app knows and `core:inference` does not: the memory budget,
+     * the browser holding RAM, and the model's own compatibility verdict.
+     */
+    private suspend fun modelBlockers(fileName: String, manifest: ModelManifest.Manifest?): List<String> {
+        if (manifest == null) return emptyList()
+        val contextSize = settings.current().contextSize
+        val budget = resources.budget(
+            manifest = manifest,
+            fileBytes = models.file(fileName).length(),
+            contextSize = contextSize,
+            extra = ResourceManager.ExtraLoad(
+                measuredPeakMb = engine.stats().peakRssMb,
+                browserMb = if (webController.isAttached()) 220 else 0,
+                indexMb = 0,
+                concurrentJobMb = 0,
+            ),
+        )
+        val verdict = ModelCompatibility.check(
+            manifest = manifest,
+            expectedArchitecture = ModelCatalog.byFileName(fileName)?.architecture,
+            requestedContext = contextSize,
+            availableRamMb = budget.availableMb,
+            estimatedPeakMb = budget.totalMb,
+        )
+        return buildList {
+            addAll(verdict.blockers)
+            if (budget.verdict == ResourceManager.Verdict.WONT_FIT) {
+                add(
+                    "Not enough free memory: estimated peak ${budget.totalMb} MB, " +
+                        "free ${budget.availableMb} MB",
+                )
+            }
+        }
+    }
 
     // --- tools ------------------------------------------------------------
     private val extract = TextExtract(appContext)

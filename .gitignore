@@ -11,6 +11,9 @@ captures/
 *.keystore
 !debug.keystore
 
+# Kotlin build artefacts
+.kotlin/
+
 # Native build output
 core/inference/.cxx/
 obj/

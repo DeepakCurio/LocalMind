@@ -3,9 +3,13 @@ package dev.localmind.data.model
 import android.content.Context
 import android.net.Uri
 import android.os.StatFs
+import dev.localmind.inference.DigestStatus
+import dev.localmind.inference.ModelFileSource
 import dev.localmind.inference.ModelManifest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
@@ -17,7 +21,7 @@ import java.io.IOException
  * architecture check, then an atomic rename. A `.part` file is deleted on any
  * failure so a half file can never look like a model.
  */
-class ModelStore(private val context: Context) {
+class ModelStore(private val context: Context) : ModelFileSource {
 
     private val modelsDir: File = File(context.filesDir, "models").apply { mkdirs() }
 
@@ -45,7 +49,39 @@ class ModelStore(private val context: Context) {
 
     fun file(fileName: String): File = File(modelsDir, fileName)
 
-    fun exists(fileName: String): Boolean = file(fileName).let { it.isFile && it.length() > 0 }
+    // ---------------------------------------------------------- ModelFileSource
+    //
+    // The lifecycle coordinator asks these questions instead of reading the
+    // filesystem and the catalog itself, so `core:inference` stays free of both.
+
+    override fun absolutePath(fileName: String): String = file(fileName).absolutePath
+
+    override fun sizeBytes(fileName: String): Long = file(fileName).length()
+
+    override fun manifest(fileName: String): ModelManifest.Manifest? =
+        (ModelManifest.read(file(fileName)) as? ModelManifest.Result.Valid)?.manifest
+
+    override fun recordedSha256(fileName: String): String? = index.get(fileName)?.sha256
+
+    /**
+     * What we can say without rehashing 1.2 GB: the digest recorded at install
+     * time against the digest pinned in the catalog. No recorded digest is
+     * missing evidence, never a mismatch.
+     */
+    override fun digestStatus(fileName: String): DigestStatus {
+        val pinned = ModelCatalog.byFileName(fileName)?.sha256 ?: return DigestStatus.UNVERIFIED
+        val recorded = index.get(fileName)?.sha256 ?: return DigestStatus.UNVERIFIED
+        return if (recorded.equals(pinned, ignoreCase = true)) {
+            DigestStatus.VERIFIED
+        } else {
+            DigestStatus.MISMATCH
+        }
+    }
+
+    override fun expectedArchitecture(fileName: String): String? =
+        ModelCatalog.byFileName(fileName)?.architecture
+
+    override fun exists(fileName: String): Boolean = file(fileName).let { it.isFile && it.length() > 0 }
 
     fun delete(fileName: String): Boolean {
         File(modelsDir, "$fileName.part").delete()
@@ -67,14 +103,21 @@ class ModelStore(private val context: Context) {
 
     fun hasSpaceFor(entry: ModelEntry): Boolean = freeSpaceBytes() >= requiredFreeBytes(entry)
 
-    /** Verifies an installed file end to end. Slow on purpose; run off the UI thread. */
-    suspend fun verify(fileName: String, entry: ModelEntry? = null): Pair<Integrity, String?> {
+    /**
+     * Verifies an installed file end to end.
+     *
+     * Slow on purpose — it hashes the whole file — so it moves itself to IO
+     * instead of trusting every caller to remember. It did not, and a Verify tap
+     * hashed 1.2 GB on the main thread.
+     */
+    suspend fun verify(fileName: String, entry: ModelEntry? = null): Pair<Integrity, String?> =
+        withContext(Dispatchers.IO) {
         val target = file(fileName)
-        if (!target.isFile) return Integrity.UNREADABLE to null
+        if (!target.isFile) return@withContext Integrity.UNREADABLE to null
         val manifest = (ModelManifest.read(target) as? ModelManifest.Result.Valid)?.manifest
-            ?: return Integrity.UNREADABLE to null
+            ?: return@withContext Integrity.UNREADABLE to null
         if (entry?.sha256 == null) {
-            return Integrity.UNVERIFIED to ModelManifest.sha256(target)
+            return@withContext Integrity.UNVERIFIED to ModelManifest.sha256(target)
         }
         val digest = ModelManifest.sha256(target)
         val matched = digest != null && digest == entry.sha256
@@ -91,11 +134,12 @@ class ModelStore(private val context: Context) {
         }
         val integrity = if (matched) Integrity.VERIFIED else Integrity.MISMATCH
         // A manifest that parses but has no layers is not a usable model.
-        if (manifest.blockCount == null) return Integrity.UNREADABLE to digest
-        return integrity to digest
+        if (manifest.blockCount == null) return@withContext Integrity.UNREADABLE to digest
+        integrity to digest
     }
 
     suspend fun importFromUri(uri: Uri, targetName: String, onProgress: (Long) -> Unit = {}): Result<File> =
+        withContext(Dispatchers.IO) {
         runCatching {
             val name = if (targetName.endsWith(".gguf", true)) targetName else "$targetName.gguf"
             val target = file(name)
@@ -127,6 +171,7 @@ class ModelStore(private val context: Context) {
             target.delete()
             if (!partial.renameTo(target)) throw IOException("Could not move the file into place")
             target
+        }
         }
 
     /**

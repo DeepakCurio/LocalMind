@@ -12,8 +12,8 @@ import dev.localmind.agent.TaskPlanner
 import dev.localmind.agent.ToolCall
 import dev.localmind.data.db.MessageEntity
 import dev.localmind.inference.ChatMessage
+import dev.localmind.inference.LoadResult
 import dev.localmind.inference.Stats
-import dev.localmind.service.InferenceService
 import dev.localmind.tools.ErrorCode
 import dev.localmind.tools.Tier
 import kotlinx.coroutines.CompletableDeferred
@@ -70,7 +70,11 @@ class ChatViewModel(
 
     init {
         viewModelScope.launch {
-            container.settings.settings.collect { maybeLoadModel() }
+            // Once, at startup. It used to be `settings.collect { maybeLoadModel() }`,
+            // so *any* settings write — including the one a finished download
+            // makes — loaded a model. That is how the Models screen and this one
+            // ended up loading the same file at the same time.
+            maybeLoadModel()
         }
         viewModelScope.launch {
             container.attachments.collect { blocks -> _state.update { it.copy(attachments = blocks) } }
@@ -81,16 +85,18 @@ class ChatViewModel(
     private suspend fun pollDevice() {
         while (true) {
             val memory = container.probe.memory()
-            val engineState = container.engine.engineState.value
+            // The coordinator, not the engine and not a setting: one answer to
+            // "is a model loaded" for every screen.
+            val runtime = container.modelRuntime.state.value
             _state.update {
                 it.copy(
                     memoryFreeMb = memory.availableMb,
-                    modelLabel = if (container.engine.isLoaded) {
-                        engineState.description.substringBefore('|').trim().ifEmpty { "model loaded" }
+                    modelLabel = if (runtime.isLoaded) {
+                        runtime.fileName ?: "model loaded"
                     } else {
                         "no model"
                     },
-                    modelPhase = engineState.phase.name.lowercase(),
+                    modelPhase = runtime.state.name.lowercase(),
                     tokensPerSecond = container.engine.stats().tokensPerSecond,
                 )
             }
@@ -98,19 +104,22 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * Restores the model the user last loaded, once, through the one coordinator.
+     *
+     * Idempotent: if the Models screen already loaded it, this is a no-op, and
+     * the engine is never unloaded and reloaded to satisfy a second caller.
+     */
     fun maybeLoadModel() {
         viewModelScope.launch {
             val settings = container.settings.current()
             val file = settings.activeModelFile?.takeIf { it.isNotBlank() } ?: return@launch
-            if (container.engine.isLoaded) return@launch
             if (!container.models.exists(file)) return@launch
+            if (container.modelRuntime.state.value.isLoaded) return@launch
 
-            runCatching {
-                container.engine.load(container.models.file(file).absolutePath, settings.contextSize, settings.gpuLayers)
-            }.onSuccess {
-                InferenceService.start(appContext, "$file loaded, ${container.probe.memory().availableMb} MB free")
-            }.onFailure { error ->
-                _state.update { it.copy(error = error.message ?: "Could not load the model") }
+            when (val result = container.modelRuntime.load(file, settings.contextSize, settings.gpuLayers)) {
+                is LoadResult.Failed -> _state.update { it.copy(error = result.reason) }
+                else -> Unit
             }
         }
     }

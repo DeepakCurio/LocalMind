@@ -102,15 +102,15 @@ class SettingsViewModel(
     }
 
     fun unloadModel() = launch {
-        container.engine.unload()
-        // The notification exists only while a model or job is live.
-        dev.localmind.service.InferenceService.stop(appContextHolder)
+        // Through the coordinator: it owns the engine and the service, and it
+        // knows whether anything was loaded in the first place.
+        container.modelRuntime.unload()
         _state.update { it.copy(message = "Model unloaded, memory released") }
     }
 
     /** Everything private, gone. Models stay: they are a 1.3 GB download. */
     fun wipeData() = launch {
-        container.engine.unload()
+        container.modelRuntime.unload()
         container.messages.clear(dev.localmind.ui.chat.ChatViewModel.CONVERSATION_ID)
         container.memory.clear()
         container.audit.clear()

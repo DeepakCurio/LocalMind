@@ -17,6 +17,12 @@ class LocalMindApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         appScope.launch {
+            // Startup reconciliation: report what is actually on disk before any
+            // screen asks. It never downloads and never loads — a model the user
+            // already has is reported as INSTALLED and waits for an explicit Load.
+            runCatching {
+                container.modelRuntime.reconcile(container.settings.current().activeModelFile)
+            }
             // Housekeeping only: nothing here touches the model.
             runCatching { container.trash.purgeOlderThan(30) }
             runCatching { container.models.cleanPartials() }

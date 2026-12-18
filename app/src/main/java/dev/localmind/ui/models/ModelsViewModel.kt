@@ -5,20 +5,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.localmind.AppContainer
 import dev.localmind.data.device.ResourceManager
+import dev.localmind.data.device.StorageSnapshot
 import dev.localmind.data.model.DownloadState
 import dev.localmind.data.model.Integrity
 import dev.localmind.data.model.InstalledModel
 import dev.localmind.data.model.ModelCatalog
 import dev.localmind.data.model.ModelEntry
 import dev.localmind.inference.ChatTemplateRegistry
+import dev.localmind.inference.LoadDiagnostics
+import dev.localmind.inference.LoadResult
 import dev.localmind.inference.ModelCompatibility
-import dev.localmind.inference.ModelManifest
+import dev.localmind.inference.ModelRuntimeState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ModelCardState(
     val entry: ModelEntry,
@@ -46,7 +51,6 @@ data class ModelsUiState(
     val verifying: Boolean = false,
     val error: String? = null,
     val message: String? = null,
-    val needsUnverifiedConfirm: ModelEntry? = null,
     /** Compatibility verdict for the installed file, when one has been checked. */
     val compatibility: String? = null,
     /** Chat template family and whether it understands tool calls. */
@@ -67,6 +71,17 @@ data class ModelsUiState(
      * Retry instead of offering a button that is certain to fail again.
      */
     val failureRetryable: Boolean = true,
+    /**
+     * A load failure, kept apart from [error] so the screen cannot label it
+     * "Download failed" — a download that worked and a load that did not are
+     * different problems with different fixes.
+     */
+    val loadError: String? = null,
+    val loadDiagnostics: LoadDiagnostics? = null,
+    /** What the [error] card is about. A load error never lands in this card. */
+    val errorTitle: String = "Download failed",
+    /** The lifecycle coordinator's view: the only answer to "is it loaded". */
+    val runtime: ModelRuntimeState = ModelRuntimeState(),
 )
 
 class ModelsViewModel(
@@ -87,30 +102,56 @@ class ModelsViewModel(
                 rebuild()
             }
         }
+        viewModelScope.launch {
+            container.modelRuntime.state.collect { runtime ->
+                _state.update { it.copy(runtime = runtime) }
+            }
+        }
     }
+
+    /** Everything [refresh] reads off the main thread, in one hop. */
+    private data class RefreshSnapshot(
+        val storage: StorageSnapshot,
+        val indexedFiles: Int,
+        val installed: List<InstalledModel>,
+        val profile: ResourceManager.Profile,
+        val freeMemoryMb: Long,
+        val engineBuilt: Boolean,
+    )
 
     fun refresh() {
         viewModelScope.launch {
-            val storage = container.probe.storage()
-            val indexedFiles = runCatching {
-                container.indexer.walk(maxFiles = 400).first.size
-            }.getOrDefault(0)
+            // `installed()` opens and parses the header of every installed GGUF,
+            // and the indexer walks the project tree. Both used to run on the
+            // main thread on every settings emission, not only on open.
+            val snapshot = withContext(Dispatchers.IO) {
+                RefreshSnapshot(
+                    storage = container.probe.storage(),
+                    indexedFiles = runCatching {
+                        container.indexer.walk(maxFiles = 400).first.size
+                    }.getOrDefault(0),
+                    installed = container.models.installed(),
+                    profile = container.resources.profile(),
+                    freeMemoryMb = container.probe.memory().availableMb,
+                    engineBuilt = container.engine.engineAvailable,
+                )
+            }
             _state.update {
                 it.copy(
-                    indexedFiles = indexedFiles,
-                    freeStorageGb = storage.freeGb,
-                    freeMemoryMb = container.probe.memory().availableMb,
-                    profile = container.resources.profile(),
-                    engineBuilt = container.engine.engineAvailable,
-                    installed = container.models.installed(),
+                    indexedFiles = snapshot.indexedFiles,
+                    freeStorageGb = snapshot.storage.freeGb,
+                    freeMemoryMb = snapshot.freeMemoryMb,
+                    profile = snapshot.profile,
+                    engineBuilt = snapshot.engineBuilt,
+                    installed = snapshot.installed,
                 )
             }
             rebuild()
         }
     }
 
-    private fun rebuild() {
-        val installed = container.models.installed()
+    private suspend fun rebuild() {
+        val installed = withContext(Dispatchers.IO) { container.models.installed() }
         val entries = ModelCatalog.all()
         // A card built from a pasted URL is not in the catalog. Dropping it here
         // is what made a direct-URL download show no progress at all.
@@ -167,7 +208,9 @@ class ModelsViewModel(
     fun downloadFromUrl(url: String) {
         val clean = url.trim()
         if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-            _state.update { it.copy(error = "Paste a full https URL to a .gguf file") }
+            _state.update {
+                it.copy(error = "Paste a full https URL to a .gguf file", errorTitle = "URL not usable")
+            }
             return
         }
         val fileName = clean.substringAfterLast('/').substringBefore('?')
@@ -219,6 +262,7 @@ class ModelsViewModel(
                 cards = if (known) current.cards else current.cards + ModelCardState(entry = entry),
             )
         }
+        container.modelRuntime.onDownloadStarted(entry.fileName)
         val job = viewModelScope.launch {
             container.models.download(entry, allowUnverified).collect { downloadState ->
                 when (downloadState) {
@@ -233,8 +277,11 @@ class ModelsViewModel(
                         )
                     }
 
-                    is DownloadState.Verifying -> updateCard(entry.id) {
-                        it.copy(downloading = true, progress = 1f, stage = downloadState.stage)
+                    is DownloadState.Verifying -> {
+                        container.modelRuntime.onDownloadVerifying(entry.fileName)
+                        updateCard(entry.id) {
+                            it.copy(downloading = true, progress = 1f, stage = downloadState.stage)
+                        }
                     }
 
                     is DownloadState.Validating -> updateCard(entry.id) {
@@ -247,6 +294,9 @@ class ModelsViewModel(
 
                     is DownloadState.Done -> {
                         updateCard(entry.id) { it.copy(downloading = false, progress = 1f) }
+                        // Installing is not loading: the coordinator records the
+                        // file as INSTALLED and waits for an explicit Load.
+                        container.modelRuntime.onDownloadFinished(entry.fileName, succeeded = true)
                         container.settings.setActiveModel(entry.fileName)
                         _state.update {
                             it.copy(message = "${entry.label} downloaded and verified (${if (downloadState.verified) "checksum ok" else "unverified"})")
@@ -255,6 +305,7 @@ class ModelsViewModel(
                     }
 
                     is DownloadState.Failed -> {
+                        container.modelRuntime.onDownloadFinished(entry.fileName, succeeded = false)
                         updateCard(entry.id) {
                             it.copy(downloading = false, progress = 0f, stage = downloadState.stage)
                         }
@@ -263,6 +314,7 @@ class ModelsViewModel(
                                 // No stale "Starting…" left behind a failure.
                                 message = null,
                                 error = downloadState.message,
+                                errorTitle = "Download failed",
                                 lastAttempt = entry,
                                 failureStage = downloadState.stage,
                                 failureRetryable = downloadState.retryable,
@@ -272,6 +324,7 @@ class ModelsViewModel(
                     }
 
                     is DownloadState.Cancelled -> {
+                        container.modelRuntime.onDownloadFinished(entry.fileName, succeeded = false)
                         updateCard(entry.id) {
                             it.copy(downloading = false, progress = 0f, stage = DownloadState.Stage.CANCELLED)
                         }
@@ -295,8 +348,6 @@ class ModelsViewModel(
             it.copy(downloading = false, progress = 0f, stage = DownloadState.Stage.CANCELLED)
         }
     }
-
-    fun dismissUnverified() = _state.update { it.copy(needsUnverifiedConfirm = null) }
 
     fun clearError() = _state.update { it.copy(error = null) }
 
@@ -340,7 +391,11 @@ class ModelsViewModel(
                     _state.update { it.copy(message = "${file.name} imported") }
                     refresh()
                 }
-                .onFailure { _state.update { s -> s.copy(error = it.message ?: "Import failed") } }
+                .onFailure {
+                    _state.update { s ->
+                        s.copy(error = it.message ?: "Import failed", errorTitle = "Import failed")
+                    }
+                }
         }
     }
 
@@ -358,100 +413,101 @@ class ModelsViewModel(
                         Integrity.MISMATCH -> "$fileName: checksum does not match. Do not load it."
                         Integrity.UNREADABLE -> "$fileName: not a readable GGUF"
                     },
-                    error = if (integrity == Integrity.MISMATCH) "Checksum mismatch" else null,
+                    // A mismatch is a load blocker, not a download failure.
+                    loadError = if (integrity == Integrity.MISMATCH) {
+                        "$fileName does not match the checksum recorded in the catalog. " +
+                            "Delete it and download again."
+                    } else {
+                        null
+                    },
+                    error = null,
                 )
             }
             refresh()
         }
     }
 
+    /**
+     * Asks the coordinator to load the model.
+     *
+     * Everything that used to live here — the budget, the compatibility
+     * verdict, the engine call, the service start — is now the coordinator's
+     * job, so the Chat screen and this screen cannot disagree about what is
+     * loaded. This function only turns the result into UI state.
+     */
     fun activate(fileName: String) {
         viewModelScope.launch {
-            val entry = ModelCatalog.byFileName(fileName)
+            // A new operation starts with no stale success text and no stale
+            // failure text from the previous one.
+            _state.update { it.copy(loadingModel = true, message = null, loadError = null, loadDiagnostics = null) }
+
             val installed = container.models.installed().firstOrNull { it.name == fileName }
-
-            // Refuse a file the engine would load into garbage: wrong
-            // architecture, no chat template, or no layer metadata.
-            val manifest = installed?.manifest
-            if (manifest == null) {
-                _state.update {
-                    it.copy(error = "$fileName is not a readable GGUF. Verify or delete it.")
-                }
-                return@launch
-            }
-            val budgetNow = container.resources.budget(
-                manifest,
-                installed.sizeBytes,
-                _state.value.contextSize,
-                currentLoad(),
-            )
-            val verdict = ModelCompatibility.check(
-                manifest = manifest,
-                expectedArchitecture = entry?.architecture,
-                requestedContext = _state.value.contextSize,
-                availableRamMb = budgetNow.availableMb,
-                estimatedPeakMb = budgetNow.totalMb,
-            )
-            val template = ChatTemplateRegistry.inspect(manifest)
-            _state.update {
-                it.copy(
-                    compatibility = verdict.summary,
-                    templateInfo = "${template.family} template · " +
-                        if (template.supportsToolCalls) "native tool calls" else "text tool protocol",
+            installed?.manifest?.let { manifest ->
+                val entry = ModelCatalog.byFileName(fileName)
+                val budget = container.resources.budget(
+                    manifest = manifest,
+                    fileBytes = installed.sizeBytes,
+                    contextSize = _state.value.contextSize,
+                    extra = currentLoad(),
                 )
-            }
-            if (!verdict.ok) {
-                _state.update { it.copy(error = verdict.blockers.first()) }
-                return@launch
-            }
-            if (installed != null && entry?.sha256 != null && installed.integrity == Integrity.MISMATCH) {
-                _state.update { it.copy(error = "Refusing to load: the checksum does not match.") }
-                return@launch
-            }
-            val fit = budgetNow
-            if (fit.verdict == ResourceManager.Verdict.WONT_FIT) {
+                val verdict = ModelCompatibility.check(
+                    manifest = manifest,
+                    expectedArchitecture = entry?.architecture,
+                    requestedContext = _state.value.contextSize,
+                    availableRamMb = budget.availableMb,
+                    estimatedPeakMb = budget.totalMb,
+                )
+                val template = ChatTemplateRegistry.inspect(manifest)
                 _state.update {
-                    it.copy(error = "Not enough free memory: estimated peak ${fit.totalMb} MB, free ${fit.availableMb} MB")
+                    it.copy(
+                        compatibility = verdict.summary,
+                        templateInfo = "${template.family} template · " +
+                            if (template.supportsToolCalls) "native tool calls" else "text tool protocol",
+                    )
                 }
-                return@launch
             }
 
-            _state.update { it.copy(loadingModel = true, error = null) }
             val settings = container.settings.current()
-            runCatching {
-                container.engine.load(
-                    container.models.file(fileName).absolutePath,
-                    settings.contextSize,
-                    settings.gpuLayers,
-                )
-            }.onSuccess {
-                container.settings.setActiveModel(fileName)
-                // Without this the process can be reclaimed with the model still
-                // resident: ChatViewModel only starts the service when *it* does
-                // the loading, and it skips that when a model is already loaded.
-                dev.localmind.service.InferenceService.start(
-                    appContext,
-                    "$fileName loaded, ${container.probe.memory().availableMb} MB free",
-                )
-                _state.update { s -> s.copy(loadingModel = false, message = "$fileName loaded") }
-            }.onFailure { error ->
-                _state.update { s -> s.copy(loadingModel = false, error = error.message ?: "Load failed") }
+            when (val result = container.modelRuntime.load(fileName, settings.contextSize, settings.gpuLayers)) {
+                is LoadResult.Loaded -> {
+                    container.settings.setActiveModel(fileName)
+                    _state.update { it.copy(loadingModel = false, message = "$fileName loaded") }
+                }
+
+                is LoadResult.AlreadyLoaded -> _state.update {
+                    it.copy(loadingModel = false, message = "$fileName is already loaded")
+                }
+
+                is LoadResult.Failed -> _state.update {
+                    it.copy(
+                        loadingModel = false,
+                        loadError = result.reason,
+                        loadDiagnostics = result.diagnostics,
+                    )
+                }
             }
+            refresh()
+        }
+    }
+
+    /** Frees the loaded model. The coordinator decides whether anything was loaded. */
+    fun unload() {
+        viewModelScope.launch {
+            val settled = container.modelRuntime.unload()
+            _state.update { it.copy(message = settled.message, loadError = null, loadDiagnostics = null) }
             refresh()
         }
     }
 
     fun delete(fileName: String) {
         viewModelScope.launch {
-            // Deleting a model that is not the loaded one used to unload the live
-            // model and stop its service as a side effect.
-            val loaded = container.settings.current().activeModelFile
-            if (fileName == loaded) {
-                container.engine.unload()
-                dev.localmind.service.InferenceService.stop(appContext)
-                container.settings.setActiveModel("")
-            }
+            // The coordinator unloads the engine only when the file being
+            // deleted is the loaded one, and stops the service with it.
+            container.modelRuntime.onDeleted(fileName)
             container.models.delete(fileName)
+            if (container.settings.current().activeModelFile == fileName) {
+                container.settings.setActiveModel(null)
+            }
             _state.update { it.copy(message = "$fileName deleted") }
             refresh()
         }

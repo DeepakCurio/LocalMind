@@ -49,7 +49,6 @@ fun ModelsScreen(
     onDelete: (String) -> Unit,
     onImport: (Uri, String) -> Unit,
     onUnload: () -> Unit,
-    onDismissUnverified: () -> Unit,
     onClearError: () -> Unit,
     onRetry: () -> Unit,
     onAcceptUnverified: () -> Unit,
@@ -122,7 +121,8 @@ fun ModelsScreen(
             state.error?.let { message ->
                 LMCard {
                     Column {
-                        Text("Download failed", style = LM.type.heading, color = LM.colors.danger)
+                        // The title says what failed: a download, an import or a URL.
+                        Text(state.errorTitle, style = LM.type.heading, color = LM.colors.danger)
                         Spacer(Modifier.height(6.dp))
                         Text(message, style = LM.type.caption, color = LM.colors.text2)
                         Spacer(Modifier.height(10.dp))
@@ -138,6 +138,30 @@ fun ModelsScreen(
                                 PrimaryButton("Band karo", modifier = Modifier.fillMaxWidth(), onClick = onClearError)
                             }
                         }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            // A load failure is its own card with its own words. It used to be
+            // written into the download banner, which told the user the download
+            // had failed when the file was on disk and the engine had refused it.
+            state.loadError?.let { message ->
+                LMCard {
+                    Column {
+                        Text("Model load failed", style = LM.type.heading, color = LM.colors.danger)
+                        Spacer(Modifier.height(6.dp))
+                        Text(message, style = LM.type.caption, color = LM.colors.text2)
+                        state.loadDiagnostics?.let { diagnostics ->
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                diagnostics.report(),
+                                style = LM.type.mono,
+                                color = LM.colors.text3,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        PrimaryButton("Band karo", modifier = Modifier.fillMaxWidth(), onClick = onClearError)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -195,7 +219,15 @@ fun ModelsScreen(
                         Column {
                             Text(model.name, style = LM.type.body, color = LM.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                String.format(Locale.ENGLISH, "%s · %.2f GB · %s", model.quant, model.sizeGb, model.integrity.name.lowercase()),
+                                String.format(
+                                    Locale.ENGLISH,
+                                    "%s · %.2f GB · %s%s",
+                                    model.quant,
+                                    model.sizeGb,
+                                    model.integrity.name.lowercase(),
+                                    // The coordinator's state, not a guess from the file.
+                                    if (state.runtime.isLoaded && state.runtime.fileName == model.name) " · loaded" else "",
+                                ),
                                 style = LM.type.caption,
                                 color = when (model.integrity) {
                                     Integrity.VERIFIED -> LM.colors.signal
@@ -268,12 +300,13 @@ fun ModelsScreen(
                 Text(it, style = LM.type.caption, color = LM.colors.text2)
             }
 
-            (state.message ?: state.error)?.let {
+            // An error outranks a stale success line.
+            (state.error ?: state.loadError ?: state.message)?.let {
                 Spacer(Modifier.height(10.dp))
                 Text(
                     it,
                     style = LM.type.caption,
-                    color = if (state.error != null) LM.colors.danger else LM.colors.signal,
+                    color = if (state.error != null || state.loadError != null) LM.colors.danger else LM.colors.signal,
                 )
             }
         }

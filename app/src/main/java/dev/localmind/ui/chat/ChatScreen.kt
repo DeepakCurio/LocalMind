@@ -165,8 +165,10 @@ private fun ChatHeader(state: ChatUiState, onOpenSettings: () -> Unit) {
             Text(
                 text = when {
                     state.streaming -> "${state.agentState.label()} · step ${state.round} of ${state.totalRounds}"
-                    state.modelPhase == "unloaded" -> "no model loaded · ${state.memoryFreeMb} MB free"
-                    else -> "${state.modelLabel} · ${state.memoryFreeMb} MB free"
+                    // The label is the coordinator's answer, not a guess from a
+                    // phase name; ModelState has more states than the old engine.
+                    state.modelLabel == "no model" -> "no model loaded · ${state.memoryFreeMb} MB free"
+                    else -> "${state.modelLabel} · ${state.modelPhase} · ${state.memoryFreeMb} MB free"
                 },
                 style = LM.type.caption,
                 color = LM.colors.text3,

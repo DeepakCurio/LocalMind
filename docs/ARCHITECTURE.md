@@ -33,8 +33,32 @@ line can pretend there is.
 
 ## Native lifecycle
 
-`ModelLifecycleManager` owns the one loaded model. Rules enforced there, not by
-convention:
+### One owner for the model
+
+`ModelRuntime` (`core/inference/ModelRuntime.kt`) is the only thing that decides
+what the model is doing. Both the Models screen and the Chat screen call
+`ModelRuntime.load`; neither calls the engine directly, and
+`settings.activeModelFile` is a *preference*, never proof that native inference
+is ready.
+
+States: `NOT_INSTALLED`, `DOWNLOADING`, `VERIFYING`, `INSTALLED`, `LOADING`,
+`LOADED`, `LOAD_FAILED`, `UNLOADING`, `DELETED`.
+
+Guarantees, each covered by `ModelRuntimeTest`:
+
+- one load at a time; a second caller waits and then sees the result
+- `load` is idempotent — asking for the model that is already loaded with the
+  same context and GPU layers returns `AlreadyLoaded` and does not unload and
+  reload it
+- a finished download installs the file (`INSTALLED`) and loads nothing
+- a failure never throws: it sets `LOAD_FAILED` with a reason and a
+  `LoadDiagnostics` record (path, size, digest status, architecture, context,
+  GPU layers, free RAM, backend availability, duration)
+- deleting a model that is not loaded leaves the loaded one alone
+- startup reconciliation reports what is on disk and never downloads
+
+`ModelLifecycleManager` sits below it and owns the native handle. Rules enforced
+there, not by convention:
 
 - one model at a time — `load` unloads the previous one first
 - `unload` cancels generation, then waits for the native side to confirm
