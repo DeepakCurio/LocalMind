@@ -45,6 +45,7 @@ import dev.localmind.ui.common.ScreenTitle
 import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.SectionLabel
 import dev.localmind.ui.theme.LM
+import dev.localmind.ui.theme.LMIcons
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -160,6 +161,7 @@ fun ProjectScreen(
     Column(Modifier.fillMaxSize()) {
         ScreenTitle(
             title = "Project",
+            icon = LMIcons.Folder,
             subtitle = state.info?.let {
                 "${it.fileCount} files · ${it.languages.keys.take(2).joinToString("/")}" +
                     (if (it.truncated) " · partial index" else "")
@@ -169,7 +171,8 @@ fun ProjectScreen(
 
         if (!state.hasWorkspace) {
             EmptyState(
-                title = "Koi folder nahi — project chuno",
+                title = "No project folder yet",
+                icon = LMIcons.Folder,
                 body = "LocalMind reads and searches only inside the folder you approve. " +
                     "Nothing outside it is reachable.",
                 actionLabel = "Choose a project folder",

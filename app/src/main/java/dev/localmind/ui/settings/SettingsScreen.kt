@@ -192,7 +192,7 @@ fun SettingsScreen(
                 Column {
                     if (state.audit.isEmpty()) {
                         Text(
-                            "Kuch nahi hua abhi tak. Har tool call yahan aayega.",
+                            "Nothing yet. Every tool call will appear here.",
                             style = LM.type.body,
                             color = LM.colors.text2,
                         )

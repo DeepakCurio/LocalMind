@@ -49,7 +49,7 @@ fun OnboardingScreen(
         Text("Apne phone mein.", style = LM.type.title, color = LM.colors.signal)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Qwen3.5-2B, Q4_K_M. ~1.3 GB. Code phone se bahar nahi jaata.",
+            "Qwen3.5-2B, Q4_K_M, 1.2 GB. Your code never leaves the phone.",
             style = LM.type.body,
             color = LM.colors.text2,
         )
@@ -70,16 +70,16 @@ fun OnboardingScreen(
 
         Step(
             index = "01",
-            title = "Ek folder chuno",
-            body = "LocalMind us folder ke andar sab kar sakta hai. Bahar kuch nahi.",
+            title = "Choose a folder",
+            body = "LocalMind can read, search and edit inside that folder. Nothing outside it is reachable.",
             done = hasFolder,
-            action = "Folder chuno",
+            action = "Choose folder",
             onAction = onPickFolder,
         )
         Spacer(Modifier.height(16.dp))
         Step(
             index = "02",
-            title = "Model download karo",
+            title = "Download model",
             body = "Qwen3.5-2B Q4_K_M, ~1.3 GB. Checksum verify hota hai, phir offline.",
             done = false,
             action = "Models kholo",
@@ -87,7 +87,7 @@ fun OnboardingScreen(
         )
 
         Spacer(Modifier.height(26.dp))
-        PrimaryButton("Shuru karo", modifier = Modifier.fillMaxWidth(), onClick = onStart)
+        PrimaryButton("Get started", modifier = Modifier.fillMaxWidth(), onClick = onStart)
         Spacer(Modifier.height(10.dp))
         Text(
             "Permissions kabhi bhi band kar sakte ho.",

@@ -9,23 +9,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -67,18 +63,21 @@ import dev.localmind.ui.project.ProjectScreen
 import dev.localmind.ui.project.ProjectViewModel
 import dev.localmind.ui.settings.SettingsScreen
 import dev.localmind.ui.settings.SettingsViewModel
+import dev.localmind.ui.common.Divider
+import dev.localmind.ui.common.Space
 import dev.localmind.ui.theme.LM
+import dev.localmind.ui.theme.LMIcons
 import kotlinx.coroutines.launch
 
 private enum class Destination(val route: String, val label: String, val icon: ImageVector) {
-    // Core icon set only: material-icons-extended is thousands of classes and
-    // was the largest single contributor to dex size and build memory.
-    Chat("chat", "Chat", Icons.Filled.Email),
-    Project("project", "Project", Icons.Filled.List),
-    Changes("changes", "Changes", Icons.Filled.Edit),
-    Browser("browser", "Browser", Icons.Filled.Search),
-    Jobs("jobs", "Jobs", Icons.Filled.PlayArrow),
-    Models("models", "Model", Icons.Filled.Info),
+    // The app's own icons. Material's core set has nothing for this product, and
+    // borrowing it gave Chat a paper plane and Model an information "i".
+    Chat("chat", "Chat", LMIcons.Chat),
+    Project("project", "Project", LMIcons.Folder),
+    Changes("changes", "Changes", LMIcons.Diff),
+    Browser("browser", "Browser", LMIcons.Globe),
+    Jobs("jobs", "Jobs", LMIcons.Terminal),
+    Models("models", "Model", LMIcons.Chip),
 }
 
 /**
@@ -260,34 +259,67 @@ fun AppRoot(container: AppContainer) {
             }
         }
 
-        NavigationBar(containerColor = LM.colors.surface, tonalElevation = 0.dp) {
+        BottomBar(
+            currentRoute = currentRoute,
+            onSelect = { destination ->
+                navController.navigate(destination.route) {
+                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Six destinations, one row, no Material navigation bar.
+ *
+ * A NavigationBar with a pill indicator is the most recognisable "default
+ * Android app" shape there is; this is a flat row with a selected state that is
+ * colour plus weight, so the icons carry the identity instead of the chrome.
+ */
+@Composable
+private fun BottomBar(
+    currentRoute: androidx.navigation.NavDestination?,
+    onSelect: (Destination) -> Unit,
+) {
+    Column {
+        Divider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LM.colors.surface)
+                .padding(horizontal = Space.xs, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             for (destination in Destination.entries) {
                 val selected = currentRoute?.hierarchy?.any { it.route == destination.route } == true
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = {
-                        navController.navigate(destination.route) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
-                    icon = {
-                        Icon(
-                            destination.icon,
-                            contentDescription = destination.label,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    },
-                    label = { Text(destination.label, style = LM.type.caption) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = LM.colors.signal,
-                        selectedTextColor = LM.colors.signal,
-                        unselectedIconColor = LM.colors.text3,
-                        unselectedTextColor = LM.colors.text3,
-                        indicatorColor = LM.colors.surface2,
-                    ),
-                )
+                val tint = if (selected) LM.colors.signal else LM.colors.text3
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 2.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) LM.colors.surface2 else Color.Transparent)
+                        .clickable { onSelect(destination) }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        destination.icon,
+                        contentDescription = destination.label,
+                        tint = tint,
+                        modifier = Modifier.size(21.dp),
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        destination.label,
+                        style = LM.type.caption,
+                        color = tint,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

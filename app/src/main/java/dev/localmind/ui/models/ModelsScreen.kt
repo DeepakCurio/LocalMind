@@ -33,10 +33,12 @@ import dev.localmind.ui.common.Divider
 import dev.localmind.ui.common.LMCard
 import dev.localmind.ui.common.MetaRow
 import dev.localmind.ui.common.PrimaryButton
+import dev.localmind.ui.common.EmptyState
 import dev.localmind.ui.common.ScreenTitle
 import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.SectionLabel
 import dev.localmind.ui.theme.LM
+import dev.localmind.ui.theme.LMIcons
 import java.util.Locale
 
 @Composable
@@ -67,6 +69,7 @@ fun ModelsScreen(
     ) {
         ScreenTitle(
             title = "Models",
+            icon = LMIcons.Chip,
             subtitle = String.format(
                 Locale.ENGLISH,
                 "%.0f GB free · %d MB RAM · %s",
@@ -133,9 +136,9 @@ fun ModelsScreen(
                             // attempt, so the button would be a lie.
                             if (state.failureRetryable) {
                                 PrimaryButton("Retry", modifier = Modifier.weight(1f), onClick = onRetry)
-                                SecondaryButton("Band karo", modifier = Modifier.weight(1f), onClick = onClearError)
+                                SecondaryButton("Dismiss", modifier = Modifier.weight(1f), onClick = onClearError)
                             } else {
-                                PrimaryButton("Band karo", modifier = Modifier.fillMaxWidth(), onClick = onClearError)
+                                PrimaryButton("Dismiss", modifier = Modifier.fillMaxWidth(), onClick = onClearError)
                             }
                         }
                     }
@@ -161,20 +164,20 @@ fun ModelsScreen(
                             )
                         }
                         Spacer(Modifier.height(10.dp))
-                        PrimaryButton("Band karo", modifier = Modifier.fillMaxWidth(), onClick = onClearError)
+                        PrimaryButton("Dismiss", modifier = Modifier.fillMaxWidth(), onClick = onClearError)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
             }
 
-            SectionLabel("CATALOG")
+            SectionLabel("CATALOG", trailing = "${state.cards.size}")
             for (card in state.cards) {
                 ModelCardView(card, onDownload, onCancel, onVerify, onActivate, onDelete)
                 Spacer(Modifier.height(8.dp))
             }
 
             Spacer(Modifier.height(10.dp))
-            SecondaryButton("Apna GGUF import karo", modifier = Modifier.fillMaxWidth()) { picker.launch(arrayOf("*/*")) }
+            SecondaryButton("Import a GGUF file", modifier = Modifier.fillMaxWidth()) { picker.launch(arrayOf("*/*")) }
 
             Spacer(Modifier.height(10.dp))
             Row(
@@ -203,15 +206,14 @@ fun ModelsScreen(
                 )
             }
             Spacer(Modifier.height(6.dp))
-            SecondaryButton("URL se download karo", modifier = Modifier.fillMaxWidth(), onClick = onDownloadUrl)
+            SecondaryButton("Download from URL", modifier = Modifier.fillMaxWidth(), onClick = onDownloadUrl)
 
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("INSTALLED")
+            SectionLabel("INSTALLED", trailing = if (state.installed.isEmpty()) null else "${state.installed.size}")
             if (state.installed.isEmpty()) {
-                Text(
-                    "Koi model install nahi hai. Catalog se download karo ya apna GGUF import karo.",
-                    style = LM.type.body,
-                    color = LM.colors.text2,
+                EmptyState(
+                    title = "No model yet",
+                    body = "Download the recommended model from the catalog, or import a GGUF file you already have.",
+                    icon = LMIcons.Download,
                 )
             } else {
                 for (model in state.installed) {
@@ -253,7 +255,6 @@ fun ModelsScreen(
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
             SectionLabel("CONTEXT AND QUANT LADDER")
             LMCard {
                 Column {
@@ -335,7 +336,7 @@ private fun ModelCardView(
                     // The exact URL, so a 404 is diagnosable instead of mysterious.
                     Text(
                         card.entry.downloadUrl,
-                        style = LM.type.caption,
+                        style = LM.type.mono,
                         color = LM.colors.text3,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -436,7 +437,7 @@ private fun ModelCardView(
             } else if (!card.installed) {
                 Spacer(Modifier.height(10.dp))
                 PrimaryButton(
-                    "Model download karo",
+                    "Download model",
                     enabled = card.budget?.verdict != ResourceManager.Verdict.WONT_FIT,
                     onClick = { onDownload(card.entry, false) },
                 )

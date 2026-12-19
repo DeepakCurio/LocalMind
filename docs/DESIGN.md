@@ -9,35 +9,64 @@ screenshot.
 The base is near-black with a faint green undertone, so white text does not
 prick the eye. Exactly one thing takes colour: whatever is alive right now.
 
-| Role | Dark | Light |
-|---|---|---|
-| Canvas | `#101413` | `#F7F6F1` |
-| Surface | `#171C1A` | `#FFFFFF` |
-| Surface 2 | `#1E2523` | `#F0EEE7` |
-| Text | `#E9EDE7` | `#14181A` |
-| Text 2 | `#A3ADA5` | `#55605A` |
-| Text 3 | `#6E7A72` | `#8A938D` |
-| Line | 10% text | 10% text |
-| Line 2 | 18% text | 18% text |
-| Signal | `#8FBFA3` | `#2E6B52` |
-| Waiting | `#D6A75C` | `#8A6F1E` |
-| Destructive | `#D2765E` | `#A9503A` |
+Contrast is a constraint, not a taste: every text role is checked against both
+surfaces it can appear on, and each one clears WCAG AA for body text (4.5:1).
+The previous tertiary text was 4.14:1 on the canvas and 3.49:1 on raised
+surfaces while carrying subtitles, URLs and empty-state copy.
+
+| Role | Dark | Light | Contrast (dark) |
+|---|---|---|---|
+| Canvas | `#0E1211` | `#F8F7F2` | — |
+| Surface | `#161B1A` | `#FFFFFF` | — |
+| Surface 2 | `#1D2422` | `#F1EFE8` | — |
+| Surface 3 | `#242C29` | `#E9E6DC` | — |
+| Text | `#EDF1EB` | `#12161A` | 15.4:1 |
+| Text 2 | `#B3BDB5` | `#4E5A54` | 9.1:1 |
+| Text 3 | `#8D998F` | `#6C7671` | 5.6:1 canvas · 4.9:1 surface 2 |
+| Line | 10% text | 10% text | — |
+| Line 2 | 20% text | 20% text | — |
+| Line 3 | 35% text | 35% text | — |
+| Signal | `#9AD0B0` | `#23664C` | 9.9:1 |
+| Waiting | `#E0B268` | `#7A5E12` | 9.2:1 |
+| Destructive | `#E08A72` | `#9C3F2C` | 6.6:1 |
 
 Light mode is not a second palette: it is the same roles, inverted. Both come
 from one `LMColors` data class, provided through `LocalLMColors`.
 
 ## Type
 
-| Token | Size / line | Use |
-|---|---|---|
-| Title | 22 / 25 | screen titles, the one hero line |
-| Heading | 16 / 21 | card titles, buttons |
-| Body | 13 / 19.5 | everything you read |
-| Caption | 11.5 / 16 | metadata, timestamps, sizes |
-| Mono | 12 / 18 | tool names, diffs, paths |
+Seven roles, each with one job. Four sizes 1.5sp apart was the reason a title, a
+label and a note looked the same.
 
-Line height is 1.14× on headings (tight reads as deliberate) and 1.5× on body
-(loose reads as comfortable).
+| Role | Size / line | Weight | Used for |
+|---|---|---|---|
+| `title` | 24 / 29 | 600, −0.5 tracking | the one heading per screen |
+| `heading` | 16 / 21 | 600, −0.2 | card titles, section headings |
+| `body` | 14 / 20 | 400 | chat, notes, explanations |
+| `caption` | 12 / 17 | 400 | subtitles, hints, timestamps |
+| `label` | 11 / 14 | 600, +1.1 tracking, uppercase | the micro-heading above a group |
+| `button` | 14 / 18 | 600 | button text |
+| `mono` | 12 / 18 | mono | paths, hashes, URLs |
+| `metric` | 15 / 19 | mono 500 | numbers that are the point of a row |
+
+## Icons
+
+The app draws its own, in `ui/theme/LMIcons.kt`: chat, folder, diff, globe,
+terminal, chip, check, warning, download, chevron, stop, play. On a 24×24 grid,
+built with explicit path commands so a typo is a compile error rather than a
+runtime crash. Material's core set has no icon for any of this product's six
+destinations, which is why Chat was a paper plane and Model was an "i".
+
+## Spacing and shape
+
+One scale — 4, 8, 12, 16, 20, 28 — in `Space`. Cards use a 16dp radius, controls
+12dp, pills a full circle. Two radii and a pill is the whole shape language.
+
+## Components
+
+`LMCard` has three emphases (flat, raised, accent) so a card can say how much it
+wants to be noticed. Buttons have three tiers: primary (filled, one per region),
+secondary (outline), danger (soft red). Every target is at least 44–48dp.
 
 ## Grid and touch
 

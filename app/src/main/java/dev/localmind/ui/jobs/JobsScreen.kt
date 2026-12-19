@@ -34,6 +34,7 @@ import dev.localmind.ui.common.ScreenTitle
 import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.SectionLabel
 import dev.localmind.ui.theme.LM
+import dev.localmind.ui.theme.LMIcons
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,6 +103,7 @@ fun JobsScreen(
     ) {
         ScreenTitle(
             title = "Jobs",
+            icon = LMIcons.Terminal,
             subtitle = if (state.backends.isEmpty()) "no execution backend" else state.backends.joinToString(" + "),
         )
         Divider()
@@ -137,8 +139,9 @@ fun JobsScreen(
 
             if (state.jobs.isEmpty()) {
                 EmptyState(
-                    title = "Koi job nahi chala",
+                    title = "No jobs yet",
                     body = "Builds, tests and commands appear here with their real exit code and output.",
+                    icon = LMIcons.Terminal,
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

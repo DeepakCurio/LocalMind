@@ -30,6 +30,7 @@ import dev.localmind.ui.common.PrimaryButton
 import dev.localmind.ui.common.ScreenTitle
 import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.theme.LM
+import dev.localmind.ui.theme.LMIcons
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,15 +133,17 @@ fun ChangesScreen(
     ) {
         ScreenTitle(
             title = "Changes",
+            icon = LMIcons.Diff,
             subtitle = "${state.proposals.size} pending · approval required before any write",
         )
         Divider()
 
         if (state.proposals.isEmpty()) {
             EmptyState(
-                title = "Koi patch pending nahi",
+                title = "No pending patches",
                 body = "When the agent proposes an edit it appears here with the exact diff. " +
                     "Nothing is written until you approve it.",
+                icon = LMIcons.Diff,
             )
         } else {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

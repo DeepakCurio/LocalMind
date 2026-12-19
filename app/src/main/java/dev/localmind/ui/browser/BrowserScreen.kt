@@ -41,6 +41,7 @@ import dev.localmind.ui.common.ScreenTitle
 import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.SectionLabel
 import dev.localmind.ui.theme.LM
+import dev.localmind.ui.theme.LMIcons
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -243,6 +244,7 @@ fun BrowserScreen(
     ) {
         ScreenTitle(
             title = "Browser",
+            icon = LMIcons.Globe,
             subtitle = when {
                 !state.networkOn -> "Internet is off"
                 state.automationOn -> "Research + controlled browsing"
@@ -292,6 +294,7 @@ fun BrowserScreen(
             if (!state.networkOn) {
                 EmptyState(
                     title = "Internet access is off",
+                    icon = LMIcons.Globe,
                     body = "LocalMind is offline by default. Turn on internet access in Settings; " +
                         "browser automation is a second, separate switch.",
                 )
