@@ -224,6 +224,39 @@ class AppContainer(context: Context) {
         verifier = ResultVerifier(),
     )
 
+    /**
+     * Reads a document the user picked into the next message's context.
+     *
+     * PDFs and plain text both come through [TextExtract], which is the same
+     * reader the file tools use, so an attachment and an `fs_read` of the same
+     * file produce the same text.
+     */
+    suspend fun attachDocument(uri: android.net.Uri): Result<String> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val name = androidx.documentfile.provider.DocumentFile
+                    .fromSingleUri(appContext, uri)?.name ?: "attachment"
+                val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw java.io.IOException("Could not open $name")
+                val extraction = extract.extract(
+                    bytes = bytes,
+                    name = name,
+                    mimeType = appContext.contentResolver.getType(uri),
+                )
+                if (extraction.text.isBlank()) {
+                    throw java.io.IOException("$name has no readable text")
+                }
+                attach(
+                    ContextBlock(
+                        label = name,
+                        text = extraction.text,
+                        source = uri.toString(),
+                    ),
+                )
+                name
+            }
+        }
+
     /** Files and pages attached to the next message. */
     val attachments = MutableStateFlow<List<ContextBlock>>(emptyList())
 

@@ -199,6 +199,10 @@ fun AppRoot(container: AppContainer) {
                         onPreview = chatVm::answerPreview,
                         onUndo = chatVm::undoLastWrite,
                         onOpenSettings = { showSettings = true },
+                        onAttach = chatVm::attach,
+                        onPickModel = chatVm::loadModel,
+                        onEffort = chatVm::setEffort,
+                        onRemoveAttachment = chatVm::clearAttachment,
                     )
                 }
                 composable(Destination.Project.route) {

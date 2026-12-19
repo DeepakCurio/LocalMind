@@ -1,9 +1,12 @@
 package dev.localmind.ui.chat
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,17 +21,20 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +57,7 @@ import dev.localmind.ui.common.PrimaryButton
 import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.StatePill
 import dev.localmind.ui.theme.LM
+import dev.localmind.ui.theme.LMIcons
 import java.util.Locale
 
 @Composable
@@ -63,6 +70,10 @@ fun ChatScreen(
     onPreview: (Boolean) -> Unit,
     onUndo: () -> Unit,
     onOpenSettings: () -> Unit,
+    onAttach: (android.net.Uri) -> Unit,
+    onPickModel: (String) -> Unit,
+    onEffort: (Effort) -> Unit,
+    onRemoveAttachment: (String) -> Unit,
 ) {
     val listState = rememberLazyListState()
 
@@ -148,7 +159,16 @@ fun ChatScreen(
             }
         }
 
-        Composer(state, onInputChange, onSend, onStop)
+        Composer(
+            state = state,
+            onInputChange = onInputChange,
+            onSend = onSend,
+            onStop = onStop,
+            onAttach = onAttach,
+            onPickModel = onPickModel,
+            onEffort = onEffort,
+            onRemoveAttachment = onRemoveAttachment,
+        )
     }
 }
 
@@ -445,36 +465,77 @@ private fun Composer(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
+    onAttach: (android.net.Uri) -> Unit,
+    onPickModel: (String) -> Unit,
+    onEffort: (Effort) -> Unit,
+    onRemoveAttachment: (String) -> Unit,
 ) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onAttach(uri)
+    }
+    var modelMenu by remember { mutableStateOf(false) }
+    var effortMenu by remember { mutableStateOf(false) }
+    val canSend = state.input.isNotBlank()
+
     Column(
         Modifier
             .fillMaxWidth()
             .imePadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        if (state.attachments.isNotEmpty()) {
-            Text(
-                "Attached: " + state.attachments.joinToString(", ") { it.label },
-                style = LM.type.caption,
-                color = LM.colors.text3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(6.dp))
-        }
-
-        Row(
-            modifier = Modifier
+        Column(
+            Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .border(1.dp, LM.colors.line2, RoundedCornerShape(14.dp))
-                .background(LM.colors.surface)
-                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.Bottom,
+                .clip(RoundedCornerShape(20.dp))
+                .border(1.dp, LM.colors.line2, RoundedCornerShape(20.dp))
+                .background(LM.colors.surface2)
+                .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
         ) {
-            Box(Modifier.weight(1f).heightIn(min = 32.dp)) {
+            if (state.attachments.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (block in state.attachments) {
+                        Row(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(LM.colors.surface3)
+                                .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                block.label,
+                                style = LM.type.caption,
+                                color = LM.colors.text2,
+                                maxLines = 1,
+                                modifier = Modifier.widthIn(max = 150.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "\u00d7",
+                                style = LM.type.caption,
+                                color = LM.colors.text3,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onRemoveAttachment(block.label) }
+                                    .padding(horizontal = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(Modifier.fillMaxWidth()) {
                 if (state.input.isEmpty()) {
-                    Text("Kuch bhi poocho", style = LM.type.body, color = LM.colors.text3)
+                    Text(
+                        "Ask the agent to change your code\u2026",
+                        style = LM.type.body,
+                        color = LM.colors.text3,
+                    )
                 }
                 BasicTextField(
                     value = state.input,
@@ -483,42 +544,167 @@ private fun Composer(
                     cursorBrush = SolidColor(LM.colors.signal),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 120.dp),
+                        .heightIn(min = 40.dp, max = 140.dp),
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            state.streaming -> LM.colors.danger
-                            state.input.isNotBlank() -> LM.colors.signal
-                            else -> LM.colors.surface2
-                        },
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PillIconButton(
+                    icon = LMIcons.Plus,
+                    description = "Attach a file",
+                    onClick = { picker.launch(arrayOf("*/*")) },
+                )
+                Spacer(Modifier.width(6.dp))
+
+                Box {
+                    ChipButton(
+                        label = state.modelLabel
+                            .takeIf { it != "no model" }
+                            ?.removeSuffix(".gguf")
+                            ?.take(16)
+                            ?: "No model",
+                        tone = if (state.modelLabel == "no model") LM.colors.text3 else LM.colors.text2,
+                        onClick = { modelMenu = true },
                     )
-                    .clickable { if (state.streaming) onStop() else onSend() },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (state.streaming) {
-                    // A stop is a square, not an icon: it reads as "halt" and
-                    // keeps the icon dependency to the core set.
-                    Box(
-                        Modifier
-                            .size(12.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(LM.colors.canvas),
+                    DropdownMenu(
+                        expanded = modelMenu,
+                        onDismissRequest = { modelMenu = false },
+                        containerColor = LM.colors.surface3,
+                    ) {
+                        if (state.installedModels.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("No model installed", style = LM.type.caption) },
+                                onClick = { modelMenu = false },
+                            )
+                        }
+                        for (name in state.installedModels) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        name.removeSuffix(".gguf"),
+                                        style = LM.type.body,
+                                        color = if (name == state.modelLabel) LM.colors.signal else LM.colors.text,
+                                    )
+                                },
+                                onClick = {
+                                    modelMenu = false
+                                    onPickModel(name)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(6.dp))
+
+                Box {
+                    ChipButton(
+                        label = state.effort.label,
+                        tone = LM.colors.text2,
+                        onClick = { effortMenu = true },
                     )
-                } else {
-                    Icon(
-                        Icons.Filled.Send,
-                        contentDescription = "Send",
-                        tint = if (state.input.isNotBlank()) LM.colors.canvas else LM.colors.text3,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    DropdownMenu(
+                        expanded = effortMenu,
+                        onDismissRequest = { effortMenu = false },
+                        containerColor = LM.colors.surface3,
+                    ) {
+                        for (level in Effort.entries) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        level.label,
+                                        style = LM.type.body,
+                                        color = if (level == state.effort) LM.colors.signal else LM.colors.text,
+                                    )
+                                },
+                                onClick = {
+                                    effortMenu = false
+                                    onEffort(level)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                state.streaming -> LM.colors.danger
+                                canSend -> LM.colors.signal
+                                else -> LM.colors.surface3
+                            },
+                        )
+                        .clickable { if (state.streaming) onStop() else onSend() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state.streaming) {
+                        Icon(
+                            LMIcons.Stop,
+                            contentDescription = "Stop",
+                            tint = LM.colors.canvas,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    } else {
+                        Icon(
+                            LMIcons.ArrowUp,
+                            contentDescription = "Send",
+                            tint = if (canSend) LM.colors.canvas else LM.colors.text3,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
+
+        state.notice?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, style = LM.type.caption, color = LM.colors.text3)
+        }
+    }
+}
+
+@Composable
+private fun PillIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .border(1.dp, LM.colors.line2, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = description, tint = LM.colors.text2, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun ChipButton(label: String, tone: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .border(1.dp, LM.colors.line2, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = LM.type.caption, color = tone, maxLines = 1)
+        Spacer(Modifier.width(2.dp))
+        Icon(
+            LMIcons.ChevronDown,
+            contentDescription = null,
+            tint = LM.colors.text3,
+            modifier = Modifier.size(13.dp),
+        )
     }
 }

@@ -223,6 +223,36 @@ object LMIcons {
         }
     }
 
+    /** Arrow pointing up. Send. */
+    val ArrowUp: ImageVector = icon("lm.arrowUp") {
+        stroke(width = 2.1f) {
+            moveTo(12f, 19f)
+            lineTo(12f, 5f)
+            moveTo(6f, 11f)
+            lineTo(12f, 5f)
+            lineTo(18f, 11f)
+        }
+    }
+
+    /** Plus. Attach. */
+    val Plus: ImageVector = icon("lm.plus") {
+        stroke(width = 2f) {
+            moveTo(12f, 5.5f)
+            lineTo(12f, 18.5f)
+            moveTo(5.5f, 12f)
+            lineTo(18.5f, 12f)
+        }
+    }
+
+    /** Chevron pointing down. Opens a menu. */
+    val ChevronDown: ImageVector = icon("lm.chevronDown") {
+        stroke(width = 2f) {
+            moveTo(5f, 9f)
+            lineTo(12f, 16f)
+            lineTo(19f, 9f)
+        }
+    }
+
     /** Square. Stop. */
     val Stop: ImageVector = icon("lm.stop") {
         fill {

@@ -40,6 +40,8 @@ data class ChatUiState(
     val pendingPreview: PendingPreview? = null,
     val undoAvailable: Boolean = false,
     val error: String? = null,
+    /** A transient, non-error line: "spec.pdf attached". */
+    val notice: String? = null,
     val modelLabel: String = "no model",
     val modelPhase: String = "unloaded",
     val tokensPerSecond: Double = 0.0,
@@ -47,7 +49,26 @@ data class ChatUiState(
     val attachments: List<ContextBlock> = emptyList(),
     val verification: String? = null,
     val verified: Boolean = false,
+    /** Installed models, for the composer's model menu. */
+    val installedModels: List<String> = emptyList(),
+    /** Low / Medium / High — how many tool rounds a task may use. */
+    val effort: Effort = Effort.MEDIUM,
 )
+
+/** How hard the agent is allowed to work on one task. */
+enum class Effort(val label: String, val ordinaryRounds: Int, val complexRounds: Int) {
+    LOW("Low", 3, 5),
+    MEDIUM("Medium", 6, 10),
+    HIGH("High", 8, 16);
+
+    companion object {
+        fun fromRounds(ordinary: Int): Effort = when {
+            ordinary <= 3 -> LOW
+            ordinary >= 8 -> HIGH
+            else -> MEDIUM
+        }
+    }
+}
 
 /**
  * Owns one conversation and the agent task running inside it.
@@ -80,6 +101,16 @@ class ChatViewModel(
             container.attachments.collect { blocks -> _state.update { it.copy(attachments = blocks) } }
         }
         viewModelScope.launch { pollDevice() }
+        viewModelScope.launch {
+            container.settings.settings.collect { settings ->
+                _state.update { it.copy(effort = Effort.fromRounds(settings.toolRoundsOrdinary)) }
+            }
+        }
+        viewModelScope.launch {
+            // The model menu lists what is on disk; it refreshes when the
+            // coordinator's state changes, which is when that can have changed.
+            container.modelRuntime.state.collect { refreshInstalledModels() }
+        }
     }
 
     private suspend fun pollDevice() {
@@ -125,6 +156,58 @@ class ChatViewModel(
     }
 
     fun onInputChange(text: String) = _state.update { it.copy(input = text) }
+
+    /**
+     * Attaches a picked document to the next message.
+     *
+     * It goes through the same reader the file tools use, so the model sees the
+     * same text whether the file arrived by attachment or by `fs_read`.
+     */
+    fun attach(uri: android.net.Uri) {
+        viewModelScope.launch {
+            container.attachDocument(uri)
+                .onSuccess { name ->
+                    _state.update { it.copy(error = null, notice = "$name attached") }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(notice = null, error = error.message ?: "Could not read that file") }
+                }
+        }
+    }
+
+    fun clearAttachment(label: String) {
+        container.attachments.value = container.attachments.value.filterNot { it.label == label }
+    }
+
+    /** Loads a model from the composer's menu, through the one coordinator. */
+    fun loadModel(fileName: String) {
+        viewModelScope.launch {
+            val settings = container.settings.current()
+            when (val result = container.modelRuntime.load(fileName, settings.contextSize, settings.gpuLayers)) {
+                is LoadResult.Failed -> _state.update { it.copy(error = result.reason) }
+                else -> {
+                    container.settings.setActiveModel(fileName)
+                    _state.update { it.copy(error = null) }
+                }
+            }
+            refreshInstalledModels()
+        }
+    }
+
+    /** Low / Medium / High, written to the real tool-round budget. */
+    fun setEffort(effort: Effort) {
+        viewModelScope.launch {
+            container.settings.setToolRounds(effort.ordinaryRounds, effort.complexRounds)
+            _state.update { it.copy(effort = effort) }
+        }
+    }
+
+    private suspend fun refreshInstalledModels() {
+        val installed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            container.models.installed().map { it.name }
+        }
+        _state.update { it.copy(installedModels = installed) }
+    }
 
     fun dismissError() = _state.update { it.copy(error = null) }
 
