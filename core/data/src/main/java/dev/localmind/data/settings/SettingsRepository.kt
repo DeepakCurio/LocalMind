@@ -55,8 +55,8 @@ data class AppSettings(
 ) {
     companion object {
         const val DEFAULT_SEARCH_ENDPOINT = "https://html.duckduckgo.com/html/?q="
-        const val DEFAULT_CONTEXT = 2048
-        const val EXTENDED_CONTEXT = 4096
+        const val DEFAULT_CONTEXT = 4096
+        const val EXTENDED_CONTEXT = 8192
         const val MAX_TOOL_OUTPUT_BYTES = 24_000
     }
 }
@@ -112,7 +112,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun current(): AppSettings = settings.first()
 
     suspend fun setActiveModel(fileName: String?) = edit { it[Keys.activeModel] = fileName ?: "" }
-    suspend fun setContextSize(size: Int) = edit { it[Keys.contextSize] = size.coerceIn(1024, 4096) }
+    suspend fun setContextSize(size: Int) = edit { it[Keys.contextSize] = size.coerceIn(1024, 8192) }
 
     /**
      * Remembers that the user accepted this file without a pinned checksum, so

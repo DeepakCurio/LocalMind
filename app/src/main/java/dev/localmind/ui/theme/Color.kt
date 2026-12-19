@@ -4,24 +4,33 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /**
- * "Quiet instrument" palette.
+ * Warm neutral palette.
  *
- * One signal colour, one waiting colour, one destructive colour; everything else
- * is a shade of the canvas. No gradients, no glow.
+ * Five surfaces, one signal colour, one waiting colour, one destructive colour.
+ * The base is a warm near-black (#141413) rather than a blue-black: at the same
+ * luminance it is easier on the eye for long reading and it does not tint the
+ * screenshots of code that people paste into the chat.
  *
- * Contrast is part of the palette, not an afterthought. Every text token is
- * checked against both surfaces it can land on, and the values below are chosen
- * to clear WCAG AA for body text (4.5:1) rather than to look tasteful on a
- * designer's monitor. The previous `text3` was 4.14:1 on the canvas and 3.49:1
- * on raised surfaces — captions, subtitles and empty-state copy were below the
- * threshold while carrying real information.
+ * Contrast is a constraint, not a taste. Every text role is checked against all
+ * four surfaces it can land on, and each clears WCAG AA for body text (4.5:1) on
+ * the lightest of them:
+ *
+ *   text   13.1:1 on raised, 11.7:1 on raised-2
+ *   text2   7.3:1 on raised,  6.6:1 on raised-2
+ *   text3   5.2:1 on raised,  4.7:1 on raised-2
  */
 @Immutable
 data class LMColors(
+    /** App background. */
     val canvas: Color,
+    /** Panels that sit on the canvas: the bottom bar, flat cards. */
     val surface: Color,
+    /** Raised cards. */
     val surface2: Color,
+    /** Inputs, chips, the off state of a switch. */
     val surface3: Color,
+    /** Code blocks and pressed states. */
+    val surface4: Color,
     val text: Color,
     val text2: Color,
     val text3: Color,
@@ -39,20 +48,20 @@ data class LMColors(
 )
 
 val DarkColors = LMColors(
-    canvas = Color(0xFF0E1211),
-    surface = Color(0xFF161B1A),
-    surface2 = Color(0xFF1D2422),
-    surface3 = Color(0xFF242C29),
-    text = Color(0xFFEDF1EB),
-    text2 = Color(0xFFB3BDB5),
-    // 5.6:1 on the canvas, 4.9:1 on surface2: quiet, but legible.
-    text3 = Color(0xFF8D998F),
-    line = Color(0x1AEDF1EB),
-    line2 = Color(0x33EDF1EB),
-    line3 = Color(0x59EDF1EB),
-    signal = Color(0xFF9AD0B0),
-    signalSoft = Color(0xFF17251E),
-    signalLine = Color(0x4D9AD0B0),
+    canvas = Color(0xFF141413),
+    surface = Color(0xFF1A1918),
+    surface2 = Color(0xFF1F1E1D),
+    surface3 = Color(0xFF262523),
+    surface4 = Color(0xFF2E2D2A),
+    text = Color(0xFFEDEDEA),
+    text2 = Color(0xFFB5B3AD),
+    text3 = Color(0xFF9A968E),
+    line = Color(0x14EDEDEA),
+    line2 = Color(0x2BEDEDEA),
+    line3 = Color(0x4DEDEDEA),
+    signal = Color(0xFFA8C79E),
+    signalSoft = Color(0xFF1D231B),
+    signalLine = Color(0x4DA8C79E),
     waiting = Color(0xFFE0B268),
     waitingSoft = Color(0xFF2A2114),
     danger = Color(0xFFE08A72),
@@ -61,19 +70,20 @@ val DarkColors = LMColors(
 )
 
 val LightColors = LMColors(
-    canvas = Color(0xFFF8F7F2),
+    canvas = Color(0xFFF8F7F3),
     surface = Color(0xFFFFFFFF),
-    surface2 = Color(0xFFF1EFE8),
-    surface3 = Color(0xFFE9E6DC),
-    text = Color(0xFF12161A),
-    text2 = Color(0xFF4E5A54),
-    text3 = Color(0xFF6C7671),
-    line = Color(0x1A12161A),
-    line2 = Color(0x2E12161A),
-    line3 = Color(0x4D12161A),
-    signal = Color(0xFF23664C),
-    signalSoft = Color(0xFFE2EDE6),
-    signalLine = Color(0x4D23664C),
+    surface2 = Color(0xFFF2F0EA),
+    surface3 = Color(0xFFE9E6DD),
+    surface4 = Color(0xFFDFDBD0),
+    text = Color(0xFF15140F),
+    text2 = Color(0xFF4F4C45),
+    text3 = Color(0xFF6E6A61),
+    line = Color(0x1415140F),
+    line2 = Color(0x2B15140F),
+    line3 = Color(0x4D15140F),
+    signal = Color(0xFF3F6B33),
+    signalSoft = Color(0xFFE7EFE1),
+    signalLine = Color(0x4D3F6B33),
     waiting = Color(0xFF7A5E12),
     waitingSoft = Color(0xFFF6EEDA),
     danger = Color(0xFF9C3F2C),

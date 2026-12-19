@@ -73,12 +73,12 @@ data class SamplingParams(
     val topK: Int = 20,
     val minP: Float = 0.0f,
     val repeatPenalty: Float = 1.05f,
-    val maxTokens: Int = 1024,
+    val maxTokens: Int = 2048,
     val seed: Int = -1,
 ) {
     companion object {
         /** Code wants the opposite of chat: low temperature, longer output. */
-        val Code = SamplingParams(temperature = 0.3f, maxTokens = 1536)
+        val Code = SamplingParams(temperature = 0.3f, maxTokens = 4096)
     }
 }
 

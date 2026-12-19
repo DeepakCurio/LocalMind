@@ -29,7 +29,15 @@ data class AgentConfig(
     val history: List<ChatMessage> = emptyList(),
     val blocks: List<ContextBlock> = emptyList(),
     val memory: List<Pair<String, String>> = emptyList(),
-    val maxTokens: Int = 1024,
+    /**
+     * How long an answer may be.
+     *
+     * This used to be a flat 1024, which is about 60 lines of Kotlin — so any
+     * file the model wrote was cut off mid-statement. It is now half the context
+     * window, floored at 1024 and capped at 4096: a long answer needs the context
+     * to hold it, so the two are not independent.
+     */
+    val maxTokens: Int = (settings.contextSize / 2).coerceIn(1024, 4096),
     val temperature: Float = settings.temperature,
     val thinkingEnabled: Boolean = settings.thinkingEnabled,
     val contextBudget: Int = settings.contextSize,
@@ -105,7 +113,8 @@ class AgentOrchestrator(
             memory = config.memory,
             tools = registry.specs(plan.allowedTools),
             thinkingEnabled = config.thinkingEnabled,
-            answerReserve = minOf(config.maxTokens, 600),
+            // The prompt keeps room for the whole answer, not a fixed 600.
+            answerReserve = minOf(config.maxTokens, config.contextBudget / 2),
         )
         val messages = assembled.messages.toMutableList()
         val params = SamplingParams(temperature = config.temperature, maxTokens = config.maxTokens)
@@ -463,7 +472,7 @@ class AgentOrchestrator(
         config: AgentConfig,
         send: suspend (AgentEvent) -> Unit,
     ) {
-        val budget = config.contextBudget - minOf(config.maxTokens, 600)
+        val budget = config.contextBudget - minOf(config.maxTokens, config.contextBudget / 2)
         fun total(): Int = messages.sumOf { engine.countTokens(it.content) }
 
         var guard = 0

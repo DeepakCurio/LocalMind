@@ -279,7 +279,9 @@ private fun AssistantBlock(row: ChatRow.Assistant) {
             Spacer(Modifier.height(6.dp))
         }
         if (row.text.isNotBlank()) {
-            Text(row.text, style = LM.type.body, color = LM.colors.text)
+            // Rendered, not dumped: code blocks get a Copy button, tables read as
+            // tables, and the answer is never truncated to fit a card.
+            MarkdownText(row.text)
         } else if (row.streaming) {
             Text("…", style = LM.type.body, color = LM.colors.text3)
         }

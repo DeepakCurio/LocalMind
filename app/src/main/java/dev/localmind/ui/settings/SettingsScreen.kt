@@ -145,10 +145,13 @@ fun SettingsScreen(
                         Chip("2048", state.settings.contextSize == 2048) { onContext(2048) }
                         Spacer(Modifier.width(8.dp))
                         Chip("4096", state.settings.contextSize == 4096) { onContext(4096) }
+                        Spacer(Modifier.width(8.dp))
+                        Chip("8192", state.settings.contextSize == 8192) { onContext(8192) }
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "2048 is the tested default. 4096 only after a benchmark on this phone.",
+                        "4096 is the default. 8192 gives the model room to write a longer file, " +
+                            "and costs more RAM for the KV cache.",
                         style = LM.type.caption,
                         color = LM.colors.text3,
                     )
