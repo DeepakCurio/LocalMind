@@ -234,6 +234,14 @@ class AppContainer(context: Context) {
     suspend fun attachDocument(uri: android.net.Uri): Result<String> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
+                // Keep the grant: a chip that survives a rotation must still be
+                // readable when the message is finally sent.
+                runCatching {
+                    appContext.contentResolver.takePersistableUriPermission(
+                        uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
                 val name = androidx.documentfile.provider.DocumentFile
                     .fromSingleUri(appContext, uri)?.name ?: "attachment"
                 val bytes = appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }

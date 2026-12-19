@@ -127,9 +127,9 @@ fun ChatScreen(
                     is ChatRow.Notice -> Text(row.text, style = LM.type.caption, color = LM.colors.text3)
                 }
             }
-            state.verification?.let { text ->
-                item { VerificationRow(text, state.verified) }
-            }
+            // The verification line ("Nothing was executed or changed, so
+            // nothing is verified") was a sentence about the absence of work,
+            // printed after every chat reply. It is gone.
         }
 
         state.pendingConfirm?.let { pending ->
@@ -257,46 +257,23 @@ private fun AssistantBlock(row: ChatRow.Assistant) {
             Text("…", style = LM.type.body, color = LM.colors.text3)
         }
         if (row.text.isNotBlank() && !row.streaming) {
-            Spacer(Modifier.height(4.dp))
-            CopyAnswerButton(row.text)
-        }
-        row.stats?.let { stats ->
-            if (stats.tokens > 0) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    // One line. Three numbers on every message is noise; tokens
-                    // and speed are the two that mean something mid-read.
-                    String.format(Locale.ENGLISH, "%d tok · %.1f tok/s", stats.tokens, stats.tokensPerSecond),
-                    style = LM.type.caption,
-                    color = LM.colors.text3,
-                )
+            Spacer(Modifier.height(8.dp))
+            // One row: the copy icon, then the stat. Two lines of chrome under
+            // every answer was the busiest part of the screen.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CopyAnswerButton(row.text)
+                row.stats?.let { stats ->
+                    if (stats.tokens > 0) {
+                        Spacer(Modifier.width(14.dp))
+                        Text(
+                            String.format(Locale.ENGLISH, "%d tok · %.1f tok/s", stats.tokens, stats.tokensPerSecond),
+                            style = LM.type.caption,
+                            color = LM.colors.text3,
+                        )
+                    }
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun VerificationRow(text: String, verified: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (verified) LM.colors.signalSoft else LM.colors.surface2)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(if (verified) LM.colors.signal else LM.colors.waiting),
-        )
-        Spacer(Modifier.width(9.dp))
-        Text(
-            text,
-            style = LM.type.caption,
-            color = if (verified) LM.colors.text else LM.colors.text2,
-        )
     }
 }
 
@@ -670,27 +647,21 @@ private fun ChipButton(label: String, tone: androidx.compose.ui.graphics.Color, 
 private fun CopyAnswerButton(text: String) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
-    Row(
+    Box(
         Modifier
+            .size(30.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable {
                 clipboard.setText(AnnotatedString(text))
                 copied = true
-            }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            },
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             if (copied) LMIcons.Check else LMIcons.Copy,
-            contentDescription = "Copy answer",
+            contentDescription = if (copied) "Copied" else "Copy answer",
             tint = if (copied) LM.colors.ok else LM.colors.text3,
-            modifier = Modifier.size(14.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            if (copied) "Copied" else "Copy",
-            style = LM.type.caption,
-            color = if (copied) LM.colors.ok else LM.colors.text3,
+            modifier = Modifier.size(15.dp),
         )
     }
 }

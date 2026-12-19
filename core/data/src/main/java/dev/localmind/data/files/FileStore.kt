@@ -6,6 +6,7 @@ import androidx.documentfile.provider.DocumentFile
 import dev.localmind.data.settings.SettingsRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 data class FileEntry(
     val name: String,
@@ -60,6 +61,7 @@ class FileStore(
     suspend fun hasWorkspace(): Boolean = root()?.canRead() == true
 
     suspend fun list(path: String): List<FileEntry> = withContext(Dispatchers.IO) {
+        if (root() == null) throw noWorkspace()
         val dir = resolve(path) ?: return@withContext emptyList()
         if (!dir.isDirectory) return@withContext emptyList()
         val base = PathGuard.relative(path)
@@ -77,7 +79,20 @@ class FileStore(
             }
     }
 
+    /**
+     * The error the model can act on.
+     *
+     * Every read used to fail with "No such file" when the real cause was that no
+     * project folder had been chosen, so the agent kept retrying paths that never
+     * existed instead of asking for the one thing that would fix it.
+     */
+    private fun noWorkspace(): IOException = IOException(
+        "No project folder is selected, so no file can be read. " +
+            "Ask the user to open Settings → Project and pick the folder first.",
+    )
+
     suspend fun read(path: String, maxBytes: Int): ReadResult = withContext(Dispatchers.IO) {
+        if (root() == null) throw noWorkspace()
         val doc = resolve(path) ?: throw java.io.FileNotFoundException("No such file: $path")
         if (doc.isDirectory) throw java.io.IOException("$path is a folder, not a file")
         val declared = doc.length()

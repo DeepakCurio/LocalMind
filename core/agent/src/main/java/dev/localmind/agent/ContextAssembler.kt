@@ -60,8 +60,23 @@ class ContextAssembler(
         val schemaTokens = tools.sumOf { count(it.name) + count(it.description) + count(it.schemaJson) }
         val promptTokens = count(userPrompt)
 
-        val available = (budget - answerReserve - systemTokens - schemaTokens).coerceAtLeast(300)
-        val contextShare = (available - promptTokens).coerceAtLeast(0) / 2
+        // An attachment the user picked is not optional context: it is the thing
+        // they asked about. The old maths reserved half the window for the answer
+        // first and then split the remainder, so with a real tool schema
+        // `available` collapsed to its 300-token floor and every attached file was
+        // dropped — the model was answering "I cannot read files" while the file
+        // sat in the request.
+        val usable = (budget - systemTokens - schemaTokens).coerceAtLeast(300)
+        val answerRoom = minOf(answerReserve, usable / 3)
+        val available = (usable - answerRoom).coerceAtLeast(200)
+
+        // Attachments get a guaranteed half of what is left, and never less than
+        // 400 tokens when one is present.
+        val contextShare = if (blocks.isEmpty()) {
+            (available - promptTokens).coerceAtLeast(0) / 2
+        } else {
+            ((available - promptTokens) / 2).coerceAtLeast(minOf(400, available / 2))
+        }
 
         // 1. attached context, newest first
         var contextBudget = contextShare
