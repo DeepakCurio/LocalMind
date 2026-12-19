@@ -47,6 +47,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.localmind.agent.AgentState
@@ -72,7 +74,7 @@ fun ChatScreen(
     onOpenSettings: () -> Unit,
     onAttach: (android.net.Uri) -> Unit,
     onPickModel: (String) -> Unit,
-    onEffort: (Effort) -> Unit,
+    onThinking: (Boolean) -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onOpenDrawer: () -> Unit,
 ) {
@@ -188,7 +190,7 @@ fun ChatScreen(
             onStop = onStop,
             onAttach = onAttach,
             onPickModel = onPickModel,
-            onEffort = onEffort,
+            onThinking = onThinking,
             onRemoveAttachment = onRemoveAttachment,
         )
     }
@@ -254,15 +256,17 @@ private fun AssistantBlock(row: ChatRow.Assistant) {
         } else if (row.streaming) {
             Text("…", style = LM.type.body, color = LM.colors.text3)
         }
+        if (row.text.isNotBlank() && !row.streaming) {
+            Spacer(Modifier.height(4.dp))
+            CopyAnswerButton(row.text)
+        }
         row.stats?.let { stats ->
             if (stats.tokens > 0) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    String.format(
-                        Locale.ENGLISH,
-                        "%d tokens · %.1f tok/s · first token %.0f ms",
-                        stats.tokens, stats.tokensPerSecond, stats.timeToFirstTokenMs,
-                    ),
+                    // One line. Three numbers on every message is noise; tokens
+                    // and speed are the two that mean something mid-read.
+                    String.format(Locale.ENGLISH, "%d tok · %.1f tok/s", stats.tokens, stats.tokensPerSecond),
                     style = LM.type.caption,
                     color = LM.colors.text3,
                 )
@@ -416,7 +420,7 @@ private fun Composer(
     onStop: () -> Unit,
     onAttach: (android.net.Uri) -> Unit,
     onPickModel: (String) -> Unit,
-    onEffort: (Effort) -> Unit,
+    onThinking: (Boolean) -> Unit,
     onRemoveAttachment: (String) -> Unit,
 ) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -481,7 +485,7 @@ private fun Composer(
             Box(Modifier.fillMaxWidth()) {
                 if (state.input.isEmpty()) {
                     Text(
-                        "Ask the agent to change your code\u2026",
+                        "Ask, plan, or paste code",
                         style = LM.type.body,
                         color = LM.colors.text3,
                     )
@@ -509,10 +513,15 @@ private fun Composer(
 
                 Box {
                     ChipButton(
+                        // "Qwen3.5-2B-Q4_K_M.gguf" is a file name, not a label.
+                        // Drop the quant suffix and the extension; the menu still
+                        // lists the full names, and only installed files appear.
                         label = state.modelLabel
                             .takeIf { it != "no model" }
                             ?.removeSuffix(".gguf")
-                            ?.take(16)
+                            ?.substringBefore("-Q")
+                            ?.substringBefore("-UD")
+                            ?.take(14)
                             ?: "No model",
                         tone = if (state.modelLabel == "no model") LM.colors.text3 else LM.colors.text2,
                         onClick = { modelMenu = true },
@@ -549,9 +558,11 @@ private fun Composer(
                 Spacer(Modifier.width(6.dp))
 
                 Box {
+                    // Two states, not three numbers: this model has a reasoning
+                    // block or it does not.
                     ChipButton(
-                        label = state.effort.label,
-                        tone = LM.colors.text2,
+                        label = if (state.thinking) "Thinking" else "Standard",
+                        tone = if (state.thinking) LM.colors.signal else LM.colors.text2,
                         onClick = { effortMenu = true },
                     )
                     DropdownMenu(
@@ -559,18 +570,18 @@ private fun Composer(
                         onDismissRequest = { effortMenu = false },
                         containerColor = LM.colors.surface3,
                     ) {
-                        for (level in Effort.entries) {
+                        for ((label, value) in listOf("Standard" to false, "Thinking" to true)) {
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        level.label,
+                                        label,
                                         style = LM.type.body,
-                                        color = if (level == state.effort) LM.colors.signal else LM.colors.text,
+                                        color = if (value == state.thinking) LM.colors.signal else LM.colors.text,
                                     )
                                 },
                                 onClick = {
                                     effortMenu = false
-                                    onEffort(level)
+                                    onThinking(value)
                                 },
                             )
                         }
@@ -612,10 +623,6 @@ private fun Composer(
             }
         }
 
-        state.notice?.let {
-            Spacer(Modifier.height(6.dp))
-            Text(it, style = LM.type.caption, color = LM.colors.text3)
-        }
     }
 }
 
@@ -654,6 +661,36 @@ private fun ChipButton(label: String, tone: androidx.compose.ui.graphics.Color, 
             contentDescription = null,
             tint = LM.colors.text3,
             modifier = Modifier.size(13.dp),
+        )
+    }
+}
+
+/** One tap to put the answer on the clipboard. */
+@Composable
+private fun CopyAnswerButton(text: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable {
+                clipboard.setText(AnnotatedString(text))
+                copied = true
+            }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (copied) LMIcons.Check else LMIcons.Copy,
+            contentDescription = "Copy answer",
+            tint = if (copied) LM.colors.ok else LM.colors.text3,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            if (copied) "Copied" else "Copy",
+            style = LM.type.caption,
+            color = if (copied) LM.colors.ok else LM.colors.text3,
         )
     }
 }

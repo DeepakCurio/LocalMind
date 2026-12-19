@@ -1,5 +1,12 @@
 package dev.localmind.ui.nav
 
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.combinedClickable
 import dev.localmind.ui.common.StatePill
 import dev.localmind.ui.common.SectionLabel
 import dev.localmind.ui.common.IconAction
@@ -143,6 +150,39 @@ fun AppRoot(container: AppContainer) {
     val jobsState by jobsVm.state.collectAsState()
     val modelsState by modelsVm.state.collectAsState()
 
+    if (showSettings) {
+        val settingsState by settingsVm.state.collectAsState()
+        Column(Modifier.fillMaxSize().background(LM.colors.canvas)) {
+            SettingsHeader(onBack = { showSettings = false })
+            Box(Modifier.weight(1f)) {
+                SettingsScreen(
+                    state = settingsState,
+                    onAutoWrite = settingsVm::setAutoWrite,
+                    onConfirmDelete = settingsVm::setConfirmDelete,
+                    onConfirmShare = settingsVm::setConfirmShare,
+                    onPatchApproval = settingsVm::setPatchApproval,
+                    onNetwork = settingsVm::setNetwork,
+                    onBrowserAutomation = settingsVm::setBrowserAutomation,
+                    onThinking = settingsVm::setThinking,
+                    onContext = settingsVm::setContext,
+                    onGpuLayers = settingsVm::setGpuLayers,
+                    onUnverifiedModels = settingsVm::setUnverified,
+                    onExportAudit = settingsVm::exportAudit,
+                    onClearAudit = settingsVm::clearAudit,
+                    onUnloadModel = settingsVm::unloadModel,
+                    onWipe = settingsVm::wipeData,
+                    onBatteryExemption = settingsVm::requestBatteryExemption,
+                    onOpenModels = { showSettings = false; navController.navigate(Destination.Models.route) },
+                    onOpenProject = { showSettings = false; navController.navigate(Destination.Project.route) },
+                    onOpenChanges = { showSettings = false; navController.navigate(Destination.Changes.route) },
+                    onOpenBrowser = { showSettings = false; navController.navigate(Destination.Browser.route) },
+                    onOpenJobs = { showSettings = false; navController.navigate(Destination.Jobs.route) },
+                )
+            }
+        }
+        return
+    }
+
     val drawer = rememberDrawerState(DrawerValue.Closed)
 
     ModalNavigationDrawer(
@@ -168,15 +208,8 @@ fun AppRoot(container: AppContainer) {
                         navController.navigate(Destination.Chat.route) { launchSingleTop = true }
                         scope.launch { drawer.close() }
                     },
+                    onRenameChat = chatVm::renameChat,
                     onDeleteChat = chatVm::deleteChat,
-                    onDestination = { destination ->
-                        navController.navigate(destination.route) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                        scope.launch { drawer.close() }
-                    },
                     onSettings = {
                         showSettings = true
                         scope.launch { drawer.close() }
@@ -199,7 +232,7 @@ fun AppRoot(container: AppContainer) {
                         onOpenSettings = { showSettings = true },
                         onAttach = chatVm::attach,
                         onPickModel = chatVm::loadModel,
-                        onEffort = chatVm::setEffort,
+                        onThinking = chatVm::setThinking,
                         onRemoveAttachment = chatVm::clearAttachment,
                         onOpenDrawer = { scope.launch { drawer.open() } },
                     )
@@ -295,26 +328,27 @@ fun AppRoot(container: AppContainer) {
  * weight forever; a drawer gives the chat the screen and puts the rest one tap
  * away, which is the shape of every chat product people already know.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerContent(
     conversations: List<dev.localmind.ui.chat.ChatConversation>,
     currentChatId: String,
     onNewChat: () -> Unit,
     onOpenChat: (String) -> Unit,
+    onRenameChat: (String, String) -> Unit,
     onDeleteChat: (String) -> Unit,
-    onDestination: (Destination) -> Unit,
     onSettings: () -> Unit,
 ) {
+    var renaming by remember { mutableStateOf<dev.localmind.ui.chat.ChatConversation?>(null) }
+    var deleting by remember { mutableStateOf<dev.localmind.ui.chat.ChatConversation?>(null) }
+
     Column(Modifier.fillMaxSize().padding(horizontal = Space.m)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = Space.xl, bottom = Space.m, start = Space.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("LocalMind", style = LM.type.heading, color = LM.colors.text, modifier = Modifier.weight(1f))
-            StatePill("on-device", LM.colors.ok)
-        }
+        Text(
+            "LocalMind",
+            style = LM.type.heading,
+            color = LM.colors.text,
+            modifier = Modifier.padding(top = Space.xl, bottom = Space.m, start = Space.xs),
+        )
 
         Row(
             modifier = Modifier
@@ -331,54 +365,57 @@ private fun DrawerContent(
             Text("New chat", style = LM.type.button, color = LM.colors.signal)
         }
 
-        SectionLabel("Chats", trailing = if (conversations.isEmpty()) null else "${conversations.size}")
+        Spacer(Modifier.height(Space.l))
+
         LazyColumn(Modifier.weight(1f)) {
             items(conversations, key = { it.id }) { conversation ->
                 val selected = conversation.id == currentChatId
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) LM.colors.surface2 else Color.Transparent)
-                        .clickable { onOpenChat(conversation.id) }
-                        .padding(start = Space.m, end = Space.xs, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        conversation.title,
-                        style = LM.type.body,
-                        color = if (selected) LM.colors.text else LM.colors.text2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "\u00d7",
-                        style = LM.type.caption,
-                        color = LM.colors.text3,
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onDeleteChat(conversation.id) }
-                            .padding(horizontal = Space.s, vertical = Space.xs),
-                    )
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) LM.colors.surface2 else Color.Transparent)
+                            .combinedClickable(
+                                onClick = { onOpenChat(conversation.id) },
+                                // Hold a chat for rename and delete; the × that
+                                // used to sit on every row was a target you hit
+                                // by accident.
+                                onLongClick = { menu = true },
+                            )
+                            .padding(horizontal = Space.m, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            conversation.title,
+                            style = LM.type.body,
+                            color = if (selected) LM.colors.text else LM.colors.text2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menu,
+                        onDismissRequest = { menu = false },
+                        containerColor = LM.colors.surface3,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Rename", style = LM.type.body) },
+                            onClick = {
+                                menu = false
+                                renaming = conversation
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", style = LM.type.body, color = LM.colors.danger) },
+                            onClick = {
+                                menu = false
+                                deleting = conversation
+                            },
+                        )
+                    }
                 }
-            }
-        }
-
-        Divider()
-        SectionLabel("Workspace")
-        for (destination in Destination.entries.filter { it != Destination.Chat }) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onDestination(destination) }
-                    .padding(horizontal = Space.m, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(destination.icon, contentDescription = null, tint = LM.colors.text3, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(Space.m))
-                Text(destination.label, style = LM.type.body, color = LM.colors.text)
             }
         }
 
@@ -388,7 +425,7 @@ private fun DrawerContent(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onSettings)
-                .padding(horizontal = Space.m, vertical = 12.dp),
+                .padding(horizontal = Space.m, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -400,7 +437,63 @@ private fun DrawerContent(
             Spacer(Modifier.width(Space.m))
             Text("Settings", style = LM.type.body, color = LM.colors.text)
         }
-        Spacer(Modifier.height(Space.l))
+        Spacer(Modifier.height(Space.m))
+    }
+
+    renaming?.let { conversation ->
+        var text by remember(conversation.id) { mutableStateOf(conversation.title) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            containerColor = LM.colors.surface2,
+            title = { Text("Rename chat", style = LM.type.heading) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    textStyle = LM.type.body,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = LM.colors.signal,
+                        unfocusedBorderColor = LM.colors.line2,
+                        focusedTextColor = LM.colors.text,
+                        unfocusedTextColor = LM.colors.text,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRenameChat(conversation.id, text)
+                    renaming = null
+                }) { Text("Save", color = LM.colors.signal) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renaming = null }) { Text("Cancel", color = LM.colors.text2) }
+            },
+        )
+    }
+
+    deleting?.let { conversation ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            containerColor = LM.colors.surface2,
+            title = { Text("Delete this chat?", style = LM.type.heading) },
+            text = {
+                Text(
+                    "\"${conversation.title}\" and its messages are removed from this device.",
+                    style = LM.type.body,
+                    color = LM.colors.text2,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteChat(conversation.id)
+                    deleting = null
+                }) { Text("Delete", color = LM.colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("Cancel", color = LM.colors.text2) }
+            },
+        )
     }
 }
 

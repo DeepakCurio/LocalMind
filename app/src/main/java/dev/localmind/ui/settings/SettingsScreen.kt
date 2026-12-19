@@ -1,5 +1,7 @@
 package dev.localmind.ui.settings
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +32,7 @@ import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.SectionLabel
 import dev.localmind.ui.common.ToggleRow
 import dev.localmind.ui.theme.LM
+import dev.localmind.ui.theme.LMIcons
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,16 +55,33 @@ fun SettingsScreen(
     onUnloadModel: () -> Unit,
     onWipe: () -> Unit,
     onBatteryExemption: () -> Unit,
+    onOpenModels: () -> Unit,
+    onOpenProject: () -> Unit,
+    onOpenChanges: () -> Unit,
+    onOpenBrowser: () -> Unit,
+    onOpenJobs: () -> Unit,
 ) {
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        ScreenTitle(title = "Settings", subtitle = "Sab kuch phone par")
+        ScreenTitle(title = "Settings", subtitle = "Everything on this device", icon = LMIcons.Chip)
         Divider()
 
         Column(Modifier.padding(20.dp)) {
+            // The drawer no longer lists the work surfaces; they live here.
+            SectionLabel("WORKSPACE")
+            LMCard {
+                Column {
+                    SettingsLink("Model", "Download, verify and load a GGUF", LMIcons.Chip, onOpenModels)
+                    SettingsLink("Project", "Choose the folder the agent may touch", LMIcons.Folder, onOpenProject)
+                    SettingsLink("Changes", "Patches waiting for your approval", LMIcons.Diff, onOpenChanges)
+                    SettingsLink("Browser", "Controlled web pages and research", LMIcons.Globe, onOpenBrowser)
+                    SettingsLink("Jobs", "Builds, tests and their real exit codes", LMIcons.Terminal, onOpenJobs)
+                }
+            }
+
             SectionLabel("AGENT PERMISSIONS")
             LMCard {
                 Column {
@@ -289,4 +309,30 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
+}
+
+/** A row that opens another screen. */
+@Composable
+private fun SettingsLink(
+    title: String,
+    detail: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = LM.colors.text3, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = LM.type.body, color = LM.colors.text)
+            Text(detail, style = LM.type.caption, color = LM.colors.text3)
+        }
+        Icon(LMIcons.Chevron, contentDescription = null, tint = LM.colors.text3, modifier = Modifier.size(14.dp))
+    }
 }

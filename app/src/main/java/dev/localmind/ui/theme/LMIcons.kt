@@ -234,6 +234,22 @@ object LMIcons {
         }
     }
 
+    /** Two overlapping sheets. Copy. */
+    val Copy: ImageVector = icon("lm.copy") {
+        stroke(width = 1.8f) {
+            moveTo(8.5f, 8.5f)
+            lineTo(20f, 8.5f)
+            lineTo(20f, 20f)
+            lineTo(8.5f, 20f)
+            close()
+            moveTo(15.5f, 8.5f)
+            lineTo(15.5f, 4f)
+            lineTo(4f, 4f)
+            lineTo(4f, 15.5f)
+            lineTo(8.5f, 15.5f)
+        }
+    }
+
     /** Three lines. Opens the drawer. */
     val Menu: ImageVector = icon("lm.menu") {
         stroke(width = 2f) {

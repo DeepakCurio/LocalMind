@@ -56,26 +56,18 @@ data class ChatUiState(
     val currentChatId: String = "",
     /** Installed models, for the composer's model menu. */
     val installedModels: List<String> = emptyList(),
-    /** Low / Medium / High — how many tool rounds a task may use. */
-    val effort: Effort = Effort.MEDIUM,
+    /**
+     * The model's own thinking block on or off.
+     *
+     * This used to be a Low/Medium/High "effort" selector, which was a lie: the
+     * 2B build has no effort parameter. What it does have is a reasoning block
+     * that the GGUF's chat template emits, so the choice is two states, not
+     * three numbers.
+     */
+    val thinking: Boolean = false,
 )
 
 data class ChatConversation(val id: String, val title: String, val updatedAt: Long)
-
-/** How hard the agent is allowed to work on one task. */
-enum class Effort(val label: String, val ordinaryRounds: Int, val complexRounds: Int) {
-    LOW("Low", 3, 5),
-    MEDIUM("Medium", 6, 10),
-    HIGH("High", 8, 16);
-
-    companion object {
-        fun fromRounds(ordinary: Int): Effort = when {
-            ordinary <= 3 -> LOW
-            ordinary >= 8 -> HIGH
-            else -> MEDIUM
-        }
-    }
-}
 
 /**
  * Owns one conversation and the agent task running inside it.
@@ -121,7 +113,7 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             container.settings.settings.collect { settings ->
-                _state.update { it.copy(effort = Effort.fromRounds(settings.toolRoundsOrdinary)) }
+                _state.update { it.copy(thinking = settings.thinkingEnabled) }
             }
         }
         viewModelScope.launch {
@@ -272,11 +264,20 @@ class ChatViewModel(
         }
     }
 
-    /** Low / Medium / High, written to the real tool-round budget. */
-    fun setEffort(effort: Effort) {
+    /** Standard or Thinking — the model's own reasoning block, on or off. */
+    fun setThinking(enabled: Boolean) {
         viewModelScope.launch {
-            container.settings.setToolRounds(effort.ordinaryRounds, effort.complexRounds)
-            _state.update { it.copy(effort = effort) }
+            container.settings.setThinking(enabled)
+            _state.update { it.copy(thinking = enabled) }
+        }
+    }
+
+    /** Renames a saved chat. The list is a Flow, so it updates itself. */
+    fun renameChat(id: String, title: String) {
+        val clean = title.trim().take(64)
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { container.conversations.touch(id, System.currentTimeMillis(), clean) }
         }
     }
 
