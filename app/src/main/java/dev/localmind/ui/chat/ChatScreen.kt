@@ -74,6 +74,7 @@ fun ChatScreen(
     onPickModel: (String) -> Unit,
     onEffort: (Effort) -> Unit,
     onRemoveAttachment: (String) -> Unit,
+    onOpenDrawer: () -> Unit,
 ) {
     val listState = rememberLazyListState()
 
@@ -84,15 +85,36 @@ fun ChatScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        ChatHeader(state, onOpenSettings)
-        Divider()
+        // One 52dp strip for the menu disc. It is not a header: nothing else
+        // lives here, no title and no status, because the chat is the screen.
+        Box(Modifier.fillMaxWidth().height(52.dp)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 12.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(LM.colors.surface2.copy(alpha = 0.72f))
+                    .border(1.dp, LM.colors.line2, CircleShape)
+                    .clickable(onClick = onOpenDrawer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    LMIcons.Menu,
+                    contentDescription = "Menu",
+                    tint = LM.colors.text2,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
 
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+            // Room at the top for the menu button that floats over the transcript.
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (state.rows.isEmpty()) item { WelcomeBlock() }
@@ -170,79 +192,6 @@ fun ChatScreen(
             onRemoveAttachment = onRemoveAttachment,
         )
     }
-}
-
-@Composable
-private fun ChatHeader(state: ChatUiState, onOpenSettings: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("LocalMind", style = LM.type.title, color = LM.colors.text)
-            Text(
-                text = when {
-                    state.streaming -> "${state.agentState.label()} · step ${state.round} of ${state.totalRounds}"
-                    // The label is the coordinator's answer, not a guess from a
-                    // phase name; ModelState has more states than the old engine.
-                    state.modelLabel == "no model" -> "no model loaded · ${state.memoryFreeMb} MB free"
-                    else -> "${state.modelLabel} · ${state.modelPhase} · ${state.memoryFreeMb} MB free"
-                },
-                style = LM.type.caption,
-                color = LM.colors.text3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        StatePill(
-            text = if (state.streaming) {
-                String.format(Locale.ENGLISH, "%.1f tok/s", state.tokensPerSecond)
-            } else {
-                "on-device"
-            },
-            tone = when (state.agentState) {
-                AgentState.TOOL_ERROR, AgentState.MODEL_ERROR, AgentState.BLOCKED_BY_PERMISSION ->
-                    LM.colors.danger
-                AgentState.AWAIT_APPROVAL -> LM.colors.waiting
-                else -> if (state.streaming) LM.colors.waiting else LM.colors.ok
-            },
-        )
-        Spacer(Modifier.width(6.dp))
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable { onOpenSettings() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                Icons.Filled.Settings,
-                contentDescription = "Settings",
-                tint = LM.colors.text2,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-private fun AgentState.label(): String = when (this) {
-    AgentState.IDLE -> "idle"
-    AgentState.UNDERSTAND -> "understanding"
-    AgentState.INSPECT -> "inspecting"
-    AgentState.PLAN -> "planning"
-    AgentState.AWAIT_APPROVAL -> "waiting for you"
-    AgentState.EXECUTE -> "working"
-    AgentState.VERIFY -> "verifying"
-    AgentState.COMPLETE -> "done"
-    AgentState.NEEDS_CLARIFICATION -> "needs a detail"
-    AgentState.BLOCKED_BY_PERMISSION -> "blocked"
-    AgentState.TOOL_ERROR -> "tool error"
-    AgentState.MODEL_ERROR -> "model error"
-    AgentState.CANCELLED -> "cancelled"
-    AgentState.BUDGET_EXCEEDED -> "budget reached"
-    AgentState.ROLLBACK_REQUIRED -> "rolled back"
 }
 
 @Composable

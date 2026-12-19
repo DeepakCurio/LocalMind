@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 data class DeviceHealth(
@@ -101,6 +102,22 @@ class SettingsViewModel(
         _state.update { it.copy(auditExport = null, message = "Audit log cleared") }
     }
 
+    /**
+     * Opens the system dialog that exempts this app from battery optimisation.
+     *
+     * A foreground service is not enough on some OEM builds, and the honest fix
+     * is the user granting it, not the app fighting the task killer.
+     */
+    fun requestBatteryExemption() = launch {
+        val intent = android.content.Intent(
+            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            android.net.Uri.parse("package:${appContextHolder.packageName}"),
+        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { appContextHolder.startActivity(intent) }
+            .onSuccess { _state.update { it.copy(message = "Allow LocalMind in the dialog to keep long jobs alive") } }
+            .onFailure { _state.update { it.copy(message = "This build has no battery-optimisation dialog") } }
+    }
+
     fun unloadModel() = launch {
         // Through the coordinator: it owns the engine and the service, and it
         // knows whether anything was loaded in the first place.
@@ -111,7 +128,11 @@ class SettingsViewModel(
     /** Everything private, gone. Models stay: they are a 1.3 GB download. */
     fun wipeData() = launch {
         container.modelRuntime.unload()
-        container.messages.clear(dev.localmind.ui.chat.ChatViewModel.CONVERSATION_ID)
+        // Every saved conversation, not one hardcoded id.
+        runCatching {
+            val all = container.conversations.observeAll().first()
+            for (conversation in all) container.messages.clear(conversation.id)
+        }
         container.memory.clear()
         container.audit.clear()
         container.trash.empty()

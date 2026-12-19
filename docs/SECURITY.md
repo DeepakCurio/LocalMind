@@ -115,3 +115,29 @@ are a re-downloadable 1.3 GB).
   not so it cannot happen.
 - Termux commands run with Termux's own permissions, not the app's. The app only
   hands over an argument array, never a shell string.
+
+## Permissions
+
+What this app asks for, and why. The comparison is against the two open-source
+apps that do the closest thing (Acode 1.13.8 and Termux), both of which declare
+`MANAGE_EXTERNAL_STORAGE`, `READ/WRITE_EXTERNAL_STORAGE`, `VIBRATE`,
+`WAKE_LOCK`, `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`,
+`POST_NOTIFICATIONS`.
+
+| Permission | Here | Why |
+|---|---|---|
+| `INTERNET` | yes | model download, optional web research |
+| `ACCESS_NETWORK_STATE` | yes | name a dead connection before a 1.2 GB transfer starts |
+| `FOREGROUND_SERVICE` + `..._SPECIAL_USE` | yes | inference and build jobs outlive the screen |
+| `POST_NOTIFICATIONS` | yes | the foreground notification |
+| `WAKE_LOCK` | yes | the job backend holds the CPU during a build |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | yes, user-initiated | some OEM builds stop a foreground service; asked from Settings, never on launch |
+| `com.termux.permission.RUN_COMMAND` | yes, optional | only if Termux is installed and the user enabled it |
+| `MANAGE_EXTERNAL_STORAGE` | **no** | the project folder arrives through the Storage Access Framework, which grants exactly one tree. All-files access would be a Play policy fight for no capability the app uses |
+| `READ/WRITE_EXTERNAL_STORAGE` | **no** | same reason |
+| `VIBRATE`, `RECEIVE_BOOT_COMPLETED`, `SYSTEM_ALERT_WINDOW` | **no** | nothing in the app needs them |
+| camera, microphone, contacts, location, SMS | **no** | never |
+
+The one gap this leaves: a file *outside* the chosen project tree cannot be
+opened by path. The importer and the share sheet both go through the document
+picker, which is the supported route and needs no permission.

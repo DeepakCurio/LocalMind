@@ -234,6 +234,18 @@ object LMIcons {
         }
     }
 
+    /** Three lines. Opens the drawer. */
+    val Menu: ImageVector = icon("lm.menu") {
+        stroke(width = 2f) {
+            moveTo(4f, 7f)
+            lineTo(20f, 7f)
+            moveTo(4f, 12f)
+            lineTo(20f, 12f)
+            moveTo(4f, 17f)
+            lineTo(20f, 17f)
+        }
+    }
+
     /** Plus. Attach. */
     val Plus: ImageVector = icon("lm.plus") {
         stroke(width = 2f) {

@@ -51,6 +51,7 @@ fun SettingsScreen(
     onClearAudit: () -> Unit,
     onUnloadModel: () -> Unit,
     onWipe: () -> Unit,
+    onBatteryExemption: () -> Unit,
 ) {
     Column(
         Modifier
@@ -139,6 +140,21 @@ fun SettingsScreen(
                         onChange = onUnverifiedModels,
                     )
                     Spacer(Modifier.height(6.dp))
+                    Text("Background", style = LM.type.body, color = LM.colors.text)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Inference and jobs run in a foreground service. Some phones stop even that; " +
+                            "ask the system to leave LocalMind alone.",
+                        style = LM.type.caption,
+                        color = LM.colors.text3,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SecondaryButton(
+                        "Allow background running",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onBatteryExemption,
+                    )
+                    Spacer(Modifier.height(14.dp))
                     Text("Context", style = LM.type.body, color = LM.colors.text)
                     Spacer(Modifier.height(6.dp))
                     Row {

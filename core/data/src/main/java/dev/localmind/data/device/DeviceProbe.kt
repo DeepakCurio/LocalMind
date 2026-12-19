@@ -2,6 +2,8 @@ package dev.localmind.data.device
 
 import android.app.ActivityManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
@@ -75,6 +77,21 @@ class DeviceProbe(private val context: Context) {
     fun thermalStatus(): Int = runCatching { powerManager.currentThermalStatus }.getOrDefault(0)
 
     fun isPowerSaverOn(): Boolean = powerManager.isPowerSaveMode
+
+    /**
+     * True only when a network can actually carry traffic.
+     *
+     * `hasCapability(INTERNET)` alone is true on a captive-portal Wi-Fi with no
+     * route, which is exactly the case a 1.2 GB download should refuse before it
+     * starts rather than time out on.
+     */
+    fun networkAvailable(): Boolean = runCatching {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork) ?: return false
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault(false)
 
     /** Android's own low-RAM flag (ActivityManager.isLowRamDevice). */
     fun isLowRamDevice(): Boolean = runCatching { activityManager.isLowRamDevice }.getOrDefault(false)

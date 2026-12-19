@@ -7,6 +7,16 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Named on the Models screen before a 1.2 GB download, so a dead
+         connection reads as "offline" instead of surfacing as a timeout after
+         two minutes. Normal permission, no dialog. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Long inference and build jobs run in a foreground service, and some OEM
+         builds stop even that. The user asks for the exemption from Settings;
+         it is never requested on first launch. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- Optional execution backend. Nothing is granted unless Termux is installed
          and the user enabled allow-external-apps. -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />

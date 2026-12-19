@@ -10,6 +10,7 @@ import dev.localmind.agent.Approver
 import dev.localmind.agent.ContextBlock
 import dev.localmind.agent.TaskPlanner
 import dev.localmind.agent.ToolCall
+import dev.localmind.data.db.ConversationEntity
 import dev.localmind.data.db.MessageEntity
 import dev.localmind.inference.ChatMessage
 import dev.localmind.inference.LoadResult
@@ -19,6 +20,7 @@ import dev.localmind.tools.Tier
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -49,11 +51,16 @@ data class ChatUiState(
     val attachments: List<ContextBlock> = emptyList(),
     val verification: String? = null,
     val verified: Boolean = false,
+    /** Saved conversations, newest first, for the drawer. */
+    val conversations: List<ChatConversation> = emptyList(),
+    val currentChatId: String = "",
     /** Installed models, for the composer's model menu. */
     val installedModels: List<String> = emptyList(),
     /** Low / Medium / High — how many tool rounds a task may use. */
     val effort: Effort = Effort.MEDIUM,
 )
+
+data class ChatConversation(val id: String, val title: String, val updatedAt: Long)
 
 /** How hard the agent is allowed to work on one task. */
 enum class Effort(val label: String, val ordinaryRounds: Int, val complexRounds: Int) {
@@ -101,6 +108,17 @@ class ChatViewModel(
             container.attachments.collect { blocks -> _state.update { it.copy(attachments = blocks) } }
         }
         viewModelScope.launch { pollDevice() }
+        viewModelScope.launch {
+            container.conversations.observeAll().collect { list ->
+                _state.update { state ->
+                    state.copy(conversations = list.map { ChatConversation(it.id, it.title, it.updatedAt) })
+                }
+            }
+        }
+        viewModelScope.launch {
+            val existing = runCatching { container.conversations.observeAll().first() }.getOrDefault(emptyList())
+            if (existing.isEmpty()) newChat() else openChat(existing.first().id)
+        }
         viewModelScope.launch {
             container.settings.settings.collect { settings ->
                 _state.update { it.copy(effort = Effort.fromRounds(settings.toolRoundsOrdinary)) }
@@ -156,6 +174,66 @@ class ChatViewModel(
     }
 
     fun onInputChange(text: String) = _state.update { it.copy(input = text) }
+
+    /** Starts a fresh conversation and leaves the old one saved. */
+    fun newChat() {
+        val now = System.currentTimeMillis()
+        val id = "chat-$now"
+        viewModelScope.launch {
+            runCatching {
+                container.conversations.upsert(
+                    ConversationEntity(id = id, title = "New chat", createdAt = now, updatedAt = now),
+                )
+            }
+            _state.update {
+                it.copy(
+                    currentChatId = id,
+                    rows = emptyList(),
+                    input = "",
+                    error = null,
+                    notice = null,
+                    verification = null,
+                    verified = false,
+                )
+            }
+        }
+    }
+
+    /** Opens a saved conversation and rebuilds its transcript. */
+    fun openChat(id: String) {
+        if (id == _state.value.currentChatId) return
+        viewModelScope.launch {
+            val rows = runCatching { container.messages.list(id) }.getOrDefault(emptyList())
+                .mapNotNull { message ->
+                    when (message.role) {
+                        ChatMessage.USER -> ChatRow.User(nextId++, message.content)
+                        ChatMessage.ASSISTANT -> ChatRow.Assistant(nextId++, text = message.content)
+                        else -> null
+                    }
+                }
+            _state.update {
+                it.copy(
+                    currentChatId = id,
+                    rows = rows,
+                    input = "",
+                    error = null,
+                    notice = null,
+                    verification = null,
+                    verified = false,
+                )
+            }
+        }
+    }
+
+    fun deleteChat(id: String) {
+        viewModelScope.launch {
+            runCatching {
+                container.messages.clear(id)
+                container.conversations.delete(id)
+            }
+            if (id == _state.value.currentChatId) newChat()
+        }
+    }
 
     /**
      * Attaches a picked document to the next message.
@@ -235,13 +313,23 @@ class ChatViewModel(
             }
 
             runCatching {
+                val chatId = _state.value.currentChatId
                 container.messages.insert(
                     MessageEntity(
-                        conversationId = CONVERSATION_ID,
+                        conversationId = chatId,
                         role = ChatMessage.USER,
                         content = prompt,
                         createdAt = System.currentTimeMillis(),
                     ),
+                )
+                // The drawer shows the first thing the user asked, not "New chat".
+                val conversation = container.conversations.byId(chatId)
+                container.conversations.touch(
+                    id = chatId,
+                    at = System.currentTimeMillis(),
+                    title = conversation?.title
+                        ?.takeIf { it == "New chat" }
+                        ?.let { prompt.replace('\n', ' ').trim().take(48) },
                 )
             }
 
@@ -389,7 +477,7 @@ class ChatViewModel(
             runCatching {
                 container.messages.insert(
                     MessageEntity(
-                        conversationId = CONVERSATION_ID,
+                        conversationId = _state.value.currentChatId,
                         role = ChatMessage.ASSISTANT,
                         content = text,
                         tokensPerSecond = stats.tokensPerSecond,
@@ -401,7 +489,7 @@ class ChatViewModel(
     }
 
     private suspend fun historyForModel(): List<ChatMessage> = runCatching {
-        container.messages.list(CONVERSATION_ID).takeLast(10).map { ChatMessage(it.role, it.content) }
+        container.messages.list(_state.value.currentChatId).takeLast(10).map { ChatMessage(it.role, it.content) }
     }.getOrDefault(emptyList())
 
     // --- Approver -----------------------------------------------------------
