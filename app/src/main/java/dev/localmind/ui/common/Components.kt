@@ -370,7 +370,7 @@ fun Divider(inset: Boolean = false) {
             .fillMaxWidth()
             .padding(start = if (inset) Space.xl else 0.dp)
             .height(1.dp)
-            .background(LM.colors.line),
+            .background(LM.colors.hairline),
     )
 }
 

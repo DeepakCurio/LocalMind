@@ -144,7 +144,8 @@ fun CodeBlock(language: String, code: String) {
             Text(
                 language.ifBlank { "code" }.lowercase(),
                 style = LM.type.label,
-                color = LM.colors.text3,
+                // text-3 is 3.83:1 on raised-2; text-2 is 6.4:1.
+                color = LM.colors.text2,
                 modifier = Modifier.weight(1f),
             )
             Box(

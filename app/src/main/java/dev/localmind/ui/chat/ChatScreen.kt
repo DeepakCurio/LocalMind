@@ -206,7 +206,7 @@ private fun ChatHeader(state: ChatUiState, onOpenSettings: () -> Unit) {
                 AgentState.TOOL_ERROR, AgentState.MODEL_ERROR, AgentState.BLOCKED_BY_PERMISSION ->
                     LM.colors.danger
                 AgentState.AWAIT_APPROVAL -> LM.colors.waiting
-                else -> if (state.streaming) LM.colors.waiting else LM.colors.signal
+                else -> if (state.streaming) LM.colors.waiting else LM.colors.ok
             },
         )
         Spacer(Modifier.width(6.dp))

@@ -6,32 +6,45 @@ screenshot.
 
 ## Palette
 
-The base is near-black with a faint green undertone, so white text does not
-prick the eye. Exactly one thing takes colour: whatever is alive right now.
+Five warm neutral surfaces, one blue accent for anything interactive, and three
+semantic colours kept strictly apart from it. The accent never says "success":
+green is for that, amber for waiting, red for failure.
 
-Contrast is a constraint, not a taste: every text role is checked against both
-surfaces it can appear on, and each one clears WCAG AA for body text (4.5:1).
-The previous tertiary text was 4.14:1 on the canvas and 3.49:1 on raised
-surfaces while carrying subtitles, URLs and empty-state copy.
+| Token | Value | Role |
+|---|---|---|
+| bg | `#141413` | canvas |
+| panel | `#1A1918` | bottom bar, flat cards |
+| surface | `#1F1E1D` | raised cards |
+| raised | `#262523` | inputs, chips, table headers, switch off |
+| raised-2 | `#2E2D2A` | code blocks, pressed states |
+| border | `#F4F3EE` @ 9% | card borders |
+| hairline | `#F4F3EE` @ 7% | dividers |
+| hairline-2 | `#F4F3EE` @ 14% | control borders |
+| text | `#F4F3EE` | primary |
+| text-2 | `#B4B1A8` | secondary |
+| text-3 | `#8A877E` | tertiary — canvas, panel and surface only |
+| accent | `#58A6FF` | interactive: buttons, selection, focus |
+| accent-2 | `#79B8FF` | brighter accent for a selected icon |
+| on-accent | `#071018` | text on the accent |
+| ok | `#5FBF8F` | verified, loaded, applied |
+| warn | `#D9A05B` | waiting, tight |
+| bad | `#E4695E` | failure |
+| add-bg / del-bg | ok / bad @ 11% | diff lines |
 
-| Role | Dark | Light | Contrast (dark) |
-|---|---|---|---|
-| Canvas | `#0E1211` | `#F8F7F2` | — |
-| Surface | `#161B1A` | `#FFFFFF` | — |
-| Surface 2 | `#1D2422` | `#F1EFE8` | — |
-| Surface 3 | `#242C29` | `#E9E6DC` | — |
-| Text | `#EDF1EB` | `#12161A` | 15.4:1 |
-| Text 2 | `#B3BDB5` | `#4E5A54` | 9.1:1 |
-| Text 3 | `#8D998F` | `#6C7671` | 5.6:1 canvas · 4.9:1 surface 2 |
-| Line | 10% text | 10% text | — |
-| Line 2 | 20% text | 20% text | — |
-| Line 3 | 35% text | 35% text | — |
-| Signal | `#9AD0B0` | `#23664C` | 9.9:1 |
-| Waiting | `#E0B268` | `#7A5E12` | 9.2:1 |
-| Destructive | `#E08A72` | `#9C3F2C` | 6.6:1 |
+Contrast, measured against every surface the token can land on:
 
-Light mode is not a second palette: it is the same roles, inverted. Both come
-from one `LMColors` data class, provided through `LocalLMColors`.
+| Token | bg | surface | raised | raised-2 |
+|---|---|---|---|---|
+| text | 16.6 | 15.0 | 13.8 | 12.4 |
+| text-2 | 8.6 | 7.8 | 7.1 | 6.4 |
+| text-3 | 5.1 | 4.6 | 4.3 | 3.8 |
+| accent | 7.3 | 6.6 | 6.1 | 5.5 |
+| ok | 8.2 | 7.4 | 6.8 | 6.1 |
+| warn | 8.0 | 7.2 | 6.7 | 6.0 |
+| bad | 5.7 | 5.1 | 4.7 | 4.3 |
+
+`text-3` is below AA on `raised` and `raised-2`, so it is not used for text
+there: the code block's language label uses `text-2` (6.4:1).
 
 ## Type
 

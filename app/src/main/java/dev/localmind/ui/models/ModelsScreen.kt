@@ -232,7 +232,7 @@ fun ModelsScreen(
                                 ),
                                 style = LM.type.caption,
                                 color = when (model.integrity) {
-                                    Integrity.VERIFIED -> LM.colors.signal
+                                    Integrity.VERIFIED -> LM.colors.ok
                                     Integrity.MISMATCH -> LM.colors.danger
                                     else -> LM.colors.text3
                                 },
@@ -307,7 +307,7 @@ fun ModelsScreen(
                 Text(
                     it,
                     style = LM.type.caption,
-                    color = if (state.error != null || state.loadError != null) LM.colors.danger else LM.colors.signal,
+                    color = if (state.error != null || state.loadError != null) LM.colors.danger else LM.colors.ok,
                 )
             }
         }

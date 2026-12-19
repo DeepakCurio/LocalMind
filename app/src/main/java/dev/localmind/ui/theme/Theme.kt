@@ -32,7 +32,7 @@ fun LocalMindTheme(
     val scheme = if (darkTheme) {
         darkColorScheme(
             primary = colors.signal,
-            onPrimary = colors.canvas,
+            onPrimary = colors.onSignal,
             background = colors.canvas,
             onBackground = colors.text,
             surface = colors.surface,
@@ -45,7 +45,7 @@ fun LocalMindTheme(
     } else {
         lightColorScheme(
             primary = colors.signal,
-            onPrimary = colors.surface,
+            onPrimary = colors.onSignal,
             background = colors.canvas,
             onBackground = colors.text,
             surface = colors.surface,

@@ -1,6 +1,8 @@
 package dev.localmind.ui.changes
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -163,21 +165,7 @@ fun ChangesScreen(
                                 color = LM.colors.text3,
                             )
                             Spacer(Modifier.height(8.dp))
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(LM.colors.surface2)
-                                    .padding(10.dp),
-                            ) {
-                                Text(
-                                    proposal.preview.take(1200),
-                                    style = LM.type.mono,
-                                    color = LM.colors.text2,
-                                    maxLines = 24,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            DiffPreview(proposal.preview)
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PrimaryButton("Apply", modifier = Modifier.weight(1f)) { onApply(proposal) }
@@ -195,7 +183,7 @@ fun ChangesScreen(
                 Spacer(Modifier.height(8.dp))
             }
             state.lastResult?.let {
-                Text(it, style = LM.type.caption, color = LM.colors.signal)
+                Text(it, style = LM.type.caption, color = LM.colors.ok)
                 Spacer(Modifier.height(6.dp))
             }
             state.error?.let {
@@ -207,6 +195,52 @@ fun ChangesScreen(
                     "That is the check that stops a stale edit from overwriting your work.",
                 style = LM.type.caption,
                 color = LM.colors.text3,
+            )
+        }
+    }
+}
+
+/**
+ * A unified diff, coloured per line.
+ *
+ * Added lines get a green wash, removed lines a red one, and the marker stays in
+ * the text so the meaning does not depend on colour alone.
+ */
+@Composable
+private fun DiffPreview(preview: String) {
+    val lines = remember(preview) { preview.lines().take(80) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(LM.colors.surface2)
+            .border(1.dp, LM.colors.line, RoundedCornerShape(10.dp))
+            .horizontalScroll(rememberScrollState())
+            .padding(vertical = 4.dp),
+    ) {
+        for (line in lines) {
+            val added = line.startsWith("+") && !line.startsWith("+++")
+            val removed = line.startsWith("-") && !line.startsWith("---")
+            val tint = when {
+                added -> LM.colors.ok
+                removed -> LM.colors.danger
+                else -> LM.colors.text2
+            }
+            Text(
+                line.ifEmpty { " " },
+                style = LM.type.code,
+                color = tint,
+                softWrap = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        when {
+                            added -> LM.colors.addBg
+                            removed -> LM.colors.delBg
+                            else -> androidx.compose.ui.graphics.Color.Transparent
+                        },
+                    )
+                    .padding(horizontal = 10.dp, vertical = 1.dp),
             )
         }
     }
