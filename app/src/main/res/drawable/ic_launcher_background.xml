@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Launcher background: the warm tile gradient from the artwork, full bleed.
+
+    The supplied mark sits on a rounded square with a faint light rim. The launcher
+    draws the shape — a circle, a squircle, whatever the device uses — so a rim
+    drawn here would appear as a second, wrong outline inside that mask. The
+    gradient runs in the same direction as the original; the shape does not.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="12.96"
+                android:startY="0"
+                android:endX="84.24"
+                android:endY="108">
+                <item android:offset="0" android:color="#3B3931" />
+                <item android:offset="1" android:color="#191815" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
