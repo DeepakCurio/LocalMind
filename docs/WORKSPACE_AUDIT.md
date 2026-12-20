@@ -17,7 +17,7 @@
 |---|---|---|
 | A — workspace exists | `root()` returns the tree, tools read it, the prompt now says a folder is granted | works |
 | B — no workspace | every tool fails with "No project folder is selected, so no file can be read. Ask the user to open Settings → Project and pick the folder first." The prompt tells the model to say that once and not to ask for a path | **partly fixed** — the message and the prompt are right; the pre-send interception is not implemented (AG-001) |
-| C — access revoked | `root()` returns a `DocumentFile` whose `canRead()` is false; `resolve()` returns null; the read fails with "No such file" | **not handled well** — the message does not distinguish revoked from missing |
+| C — access revoked | `workspaceState()` returns `UNREADABLE`; the read fails with a message that names revocation and asks for the picker again | **fixed in 1.5.0** |
 | D — wrong or empty folder | `ProjectIndexer.walk` returns zero files; the UI shows an empty list with no explanation | **not handled** |
 
 ## WS-001 (P1, open) — revoked access reads as "No such file"
@@ -64,3 +64,16 @@ first (AG-002).
   granted tree.
 - The index is bounded (400 files, depth 6) and reports truncation to its caller.
 - `WorkspaceFilePolicy` now guards read, list and search (1.3.0).
+
+## WS-001 and WS-003, as implemented
+
+`FileStore.workspaceState()` returns `NONE`, `UNREADABLE` or `READY`, and every
+read raises the matching message: "no folder is selected, pick one" versus "the
+folder is no longer readable — access was probably revoked, pick it again".
+A revoked grant no longer looks like a missing file.
+
+`GitIgnore` parses the root `.gitignore` with the semantics the format defines:
+comments, `!negation` (last rule wins), `dir/`, anchoring on a leading or interior
+slash, `*`/`?` that do not cross a slash, and `**` that does. `ProjectIndexer`
+loads it once per scan and applies it after the built-in rules. Not supported and
+not claimed: nested `.gitignore` files, `.git/info/exclude`, character classes.

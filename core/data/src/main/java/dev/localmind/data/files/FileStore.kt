@@ -90,13 +90,37 @@ class FileStore(
      * project folder had been chosen, so the agent kept retrying paths that never
      * existed instead of asking for the one thing that would fix it.
      */
+    /**
+     * WS-001: "no folder chosen" and "the folder was revoked" are different
+     * situations with different fixes, and they used to collapse into
+     * "No such file".
+     */
+    enum class WorkspaceState { NONE, UNREADABLE, READY }
+
+    suspend fun workspaceState(): WorkspaceState {
+        val tree = root() ?: return WorkspaceState.NONE
+        return if (tree.canRead()) WorkspaceState.READY else WorkspaceState.UNREADABLE
+    }
+
     private fun noWorkspace(): IOException = IOException(
         "No project folder is selected, so no file can be read. " +
             "Ask the user to open Settings → Project and pick the folder first.",
     )
 
+    private fun workspaceUnreadable(): IOException = IOException(
+        "The project folder is no longer readable — access was probably revoked in the system " +
+            "settings, or the folder was moved or deleted. Ask the user to pick the folder again.",
+    )
+
+    /** The right refusal for the current state, or null when the tree is usable. */
+    private suspend fun stateError(): IOException? = when (workspaceState()) {
+        WorkspaceState.NONE -> noWorkspace()
+        WorkspaceState.UNREADABLE -> workspaceUnreadable()
+        WorkspaceState.READY -> null
+    }
+
     suspend fun read(path: String, maxBytes: Int): ReadResult = withContext(Dispatchers.IO) {
-        if (root() == null) throw noWorkspace()
+        stateError()?.let { throw it }
         // SEC-001: the index hid secret files, the tools did not. One policy now
         // guards the read path that fs_read, fs_share and the patch engine use.
         if (WorkspaceFilePolicy.isSecret(path)) throw IOException(WorkspaceFilePolicy.refusal(path))

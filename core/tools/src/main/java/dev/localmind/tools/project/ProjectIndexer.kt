@@ -2,6 +2,7 @@ package dev.localmind.tools.project
 
 import dev.localmind.data.files.FileEntry
 import dev.localmind.data.files.FileStore
+import dev.localmind.data.files.GitIgnore
 import dev.localmind.inference.ToolSpec
 import dev.localmind.tools.Args
 import dev.localmind.tools.ErrorCode
@@ -20,6 +21,15 @@ import kotlinx.serialization.json.JsonObject
  * which files exist, and where is a symbol defined.
  */
 class ProjectIndexer(private val files: FileStore) {
+
+    /**
+     * WS-003: the project's own `.gitignore`, loaded once per index run.
+     *
+     * Only the root file is read. Nested `.gitignore` files are not consulted,
+     * and this class does not claim to: a partial implementation that silently
+     * ignored a nested file would be worse than one that says what it does.
+     */
+    private var projectIgnore: GitIgnore = GitIgnore.EMPTY
 
     data class IndexedFile(
         val path: String,
@@ -78,6 +88,9 @@ class ProjectIndexer(private val files: FileStore) {
         val name = segments.last()
         if (name in ignoredFiles) return true
         if (name.endsWith(".min.js") || name.endsWith(".map")) return true
+        // The project's own rules, after the built-in ones.
+        if (projectIgnore.matches(path, isDirectory = false)) return true
+        if (projectIgnore.matches(path, isDirectory = true)) return true
         return isSecret(path)
     }
 
@@ -91,7 +104,18 @@ class ProjectIndexer(private val files: FileStore) {
         languageByExtension[path.substringAfterLast('.', "").lowercase()]
 
     /** Walks the workspace with caps. Returns what it saw and whether it stopped early. */
+    /**
+     * Reads the root `.gitignore`, if there is one. A failure here is not fatal:
+     * the built-in rules still apply and the scan continues.
+     */
+    private suspend fun loadProjectIgnore() {
+        projectIgnore = runCatching {
+            GitIgnore.parse(files.read(".gitignore", maxBytes = 64_000).bytes.toString(Charsets.UTF_8))
+        }.getOrDefault(GitIgnore.EMPTY)
+    }
+
     suspend fun walk(maxFiles: Int = 800, maxDepth: Int = 8): Pair<List<IndexedFile>, Boolean> {
+        loadProjectIgnore()
         val out = mutableListOf<IndexedFile>()
         var truncated = false
 
