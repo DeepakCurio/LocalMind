@@ -51,6 +51,8 @@ class ContextAssembler(
         answerReserve: Int = 600,
         /** The engine's actual context window. Never larger than what was loaded. */
         contextBudget: Int = budget,
+        /** True when a project folder is granted. The model must not ask for a path. */
+        workspaceSelected: Boolean = false,
     ): AssembledContext {
         var exact = false
         fun count(text: String): Int {
@@ -63,7 +65,7 @@ class ContextAssembler(
             return tokens
         }
 
-        val system = systemPrompt(memory, thinkingEnabled)
+        val system = systemPrompt(memory, thinkingEnabled, workspaceSelected)
         val systemTokens = count(system)
         val schemaTokens = tools.sumOf { count(it.name) + count(it.description) + count(it.schemaJson) }
         val promptTokens = count(userPrompt)
@@ -139,9 +141,25 @@ class ContextAssembler(
      * Deliberately short, and free of policy theatre. Permissions are enforced in
      * code; a long safety lecture in the prompt only makes the model hedge.
      */
-    private fun systemPrompt(memory: List<Pair<String, String>>, thinkingEnabled: Boolean): String =
+    private fun systemPrompt(
+        memory: List<Pair<String, String>>,
+        thinkingEnabled: Boolean,
+        workspaceSelected: Boolean,
+    ): String =
         buildString {
             appendLine("You are LocalMind, a coding agent running entirely on this phone. No code or prompt leaves the device.")
+            // The workspace state is a fact about the app, so it belongs in the
+            // prompt. Without it a 2B model improvises "tell me the project
+            // folder" — the folder picker is in the app, and the user cannot
+            // type a path the tools would accept anyway.
+            if (workspaceSelected) {
+                appendLine("A project folder is already granted to the app. Use fs_list and fs_search to see it. " +
+                    "Never ask the user for a folder path.")
+            } else {
+                appendLine("No project folder is granted yet. You cannot read or write project files. " +
+                    "If the request needs one, say in one sentence that the user should pick the folder in " +
+                    "Settings → Workspace; never ask them to type a path, and do not repeat the request.")
+            }
             appendLine("Today is ${SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(Date())}.")
             appendLine()
             appendLine("Working rules:")

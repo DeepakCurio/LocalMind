@@ -64,6 +64,9 @@ class FileStore(
         if (root() == null) throw noWorkspace()
         val dir = resolve(path) ?: return@withContext emptyList()
         if (!dir.isDirectory) return@withContext emptyList()
+        // IGN-001: the same ignore rules the indexer uses, so the listing and the
+        // index never disagree about what exists.
+        if (WorkspaceFilePolicy.isHidden(path)) return@withContext emptyList()
         val base = PathGuard.relative(path)
         dir.listFiles()
             .sortedWith(compareByDescending<DocumentFile> { it.isDirectory }.thenBy { it.name?.lowercase() })
@@ -77,6 +80,7 @@ class FileStore(
                     lastModified = child.lastModified(),
                 )
             }
+            .filterNot { WorkspaceFilePolicy.isHidden(it.path) }
     }
 
     /**
@@ -93,6 +97,9 @@ class FileStore(
 
     suspend fun read(path: String, maxBytes: Int): ReadResult = withContext(Dispatchers.IO) {
         if (root() == null) throw noWorkspace()
+        // SEC-001: the index hid secret files, the tools did not. One policy now
+        // guards the read path that fs_read, fs_share and the patch engine use.
+        if (WorkspaceFilePolicy.isSecret(path)) throw IOException(WorkspaceFilePolicy.refusal(path))
         val doc = resolve(path) ?: throw java.io.FileNotFoundException("No such file: $path")
         if (doc.isDirectory) throw java.io.IOException("$path is a folder, not a file")
         val declared = doc.length()
@@ -234,6 +241,9 @@ class FileStore(
         maxFiles: Int = 400,
         maxContentBytes: Int = 200_000,
     ): Pair<List<FileEntry>, Boolean> = withContext(Dispatchers.IO) {
+        // A secret file must not appear in search results either: a hit is a
+        // snippet, and a snippet of a key is the key.
+        
         val needle = query.lowercase()
         val hits = mutableListOf<FileEntry>()
         var visited = 0
@@ -252,6 +262,9 @@ class FileStore(
                 visited++
                 val name = child.name ?: continue
                 val childPath = if (prefix.isEmpty()) name else "$prefix/$name"
+                // SEC-002: a hit is a snippet, and a snippet of a key is the key.
+                // The walk skips secret and ignored paths entirely.
+                if (WorkspaceFilePolicy.isHidden(childPath)) continue
                 if (name.lowercase().contains(needle)) {
                     hits += FileEntry(name, childPath, child.isDirectory, child.length(), child.lastModified())
                 }

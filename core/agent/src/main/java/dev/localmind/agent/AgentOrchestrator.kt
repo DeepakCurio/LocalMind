@@ -116,6 +116,7 @@ class AgentOrchestrator(
             // The prompt keeps room for the whole answer, not a fixed 600.
             answerReserve = minOf(config.maxTokens, config.contextBudget / 2),
             contextBudget = config.contextBudget,
+            workspaceSelected = !config.settings.workspaceUri.isNullOrBlank(),
         )
         val messages = assembled.messages.toMutableList()
         val params = SamplingParams(temperature = config.temperature, maxTokens = config.maxTokens)
