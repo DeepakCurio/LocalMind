@@ -41,6 +41,14 @@ data class AgentConfig(
     val temperature: Float = settings.temperature,
     val thinkingEnabled: Boolean = settings.thinkingEnabled,
     val contextBudget: Int = settings.contextSize,
+    /**
+     * The repository's `AGENTS.md`, already bounded by ProjectInstructions.
+     *
+     * It is a separate field rather than a ContextBlock the caller adds, so the
+     * trust rule lives in one place: it is prepended as untrusted data and can
+     * never be mistaken for the system instruction.
+     */
+    val projectInstructions: String? = null,
 )
 
 /**
@@ -106,10 +114,19 @@ class AgentOrchestrator(
         send(AgentEvent.PlanReady(plan))
 
         moveTo(AgentState.INSPECT)
+        // Project instructions come first, as data. The system prompt already
+        // says it cannot grant anything.
+        val blocks = buildList {
+            config.projectInstructions?.takeIf { it.isNotBlank() }?.let {
+                add(ContextBlock(label = "Project instructions", text = it, source = "AGENTS.md"))
+            }
+            addAll(config.blocks)
+        }
+
         val assembled = assembler.build(
             userPrompt = prompt,
             history = config.history,
-            blocks = config.blocks,
+            blocks = blocks,
             memory = config.memory,
             tools = registry.specs(plan.allowedTools),
             thinkingEnabled = config.thinkingEnabled,

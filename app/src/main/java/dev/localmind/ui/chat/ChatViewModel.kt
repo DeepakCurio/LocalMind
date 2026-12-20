@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.localmind.AppContainer
 import dev.localmind.agent.AgentConfig
+import dev.localmind.data.files.ProjectInstructions
 import dev.localmind.agent.AgentEvent
 import dev.localmind.agent.AgentState
 import dev.localmind.agent.Approver
@@ -339,11 +340,16 @@ class ChatViewModel(
             val memory = runCatching { container.memory.recent(10).map { it.key to it.value } }
                 .getOrDefault(emptyList())
 
+            val projectInstructions = runCatching {
+                ProjectInstructions.block(container.files.read("AGENTS.md", maxBytes = 16_000).bytes.toString(Charsets.UTF_8))
+            }.getOrNull()
+
             val config = AgentConfig(
                 settings = settings,
                 history = history,
                 blocks = blocks,
                 memory = memory,
+                projectInstructions = projectInstructions,
                 thinkingEnabled = settings.thinkingEnabled,
                 contextBudget = settings.contextSize,
             )
