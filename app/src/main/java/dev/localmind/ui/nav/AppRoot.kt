@@ -172,6 +172,7 @@ fun AppRoot(container: AppContainer) {
                     onUnloadModel = settingsVm::unloadModel,
                     onWipe = settingsVm::wipeData,
                     onBatteryExemption = settingsVm::requestBatteryExemption,
+                    onTheme = settingsVm::setTheme,
                     onOpenModels = { showSettings = false; navController.navigate(Destination.Models.route) },
                     onOpenProject = { showSettings = false; navController.navigate(Destination.Project.route) },
                     onOpenChanges = { showSettings = false; navController.navigate(Destination.Changes.route) },

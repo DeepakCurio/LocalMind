@@ -234,6 +234,61 @@ object LMIcons {
         }
     }
 
+    /** Gear. Settings. */
+    val Cog: ImageVector = icon("lm.cog") {
+        stroke(width = 1.8f) {
+            // A dial, not a cog: two rings and eight ticks, all inside 24x24 so
+            // nothing is clipped at the edge of the box.
+            moveTo(12f, 3.4f)
+            arcTo(8.6f, 8.6f, 0f, true, true, 12f, 20.6f)
+            arcTo(8.6f, 8.6f, 0f, true, true, 12f, 3.4f)
+            moveTo(12f, 8.4f)
+            arcTo(3.6f, 3.6f, 0f, true, true, 12f, 15.6f)
+            arcTo(3.6f, 3.6f, 0f, true, true, 12f, 8.4f)
+            moveTo(12f, 1.6f); lineTo(12f, 3.6f)
+            moveTo(12f, 20.4f); lineTo(12f, 22.4f)
+            moveTo(1.6f, 12f); lineTo(3.6f, 12f)
+            moveTo(20.4f, 12f); lineTo(22.4f, 12f)
+            moveTo(4.7f, 4.7f); lineTo(6.1f, 6.1f)
+            moveTo(17.9f, 17.9f); lineTo(19.3f, 19.3f)
+            moveTo(19.3f, 4.7f); lineTo(17.9f, 6.1f)
+            moveTo(6.1f, 17.9f); lineTo(4.7f, 19.3f)
+        }
+    }
+
+    /** An "i" in a circle. About. */
+    val Info: ImageVector = icon("lm.info") {
+        stroke(width = 1.8f) {
+            moveTo(12f, 3.2f)
+            arcTo(8.8f, 8.8f, 0f, true, true, 12f, 20.8f)
+            arcTo(8.8f, 8.8f, 0f, true, true, 12f, 3.2f)
+            moveTo(12f, 10.5f)
+            lineTo(12f, 16.5f)
+            moveTo(12f, 7.4f)
+            lineTo(12f, 7.5f)
+        }
+    }
+
+    /** A bin. Delete. */
+    val Trash: ImageVector = icon("lm.trash") {
+        stroke(width = 1.8f) {
+            moveTo(4f, 6.5f)
+            lineTo(20f, 6.5f)
+            moveTo(9.5f, 6.5f)
+            lineTo(9.5f, 3.8f)
+            lineTo(14.5f, 3.8f)
+            lineTo(14.5f, 6.5f)
+            moveTo(6.2f, 6.5f)
+            lineTo(7.4f, 20.2f)
+            lineTo(16.6f, 20.2f)
+            lineTo(17.8f, 6.5f)
+            moveTo(10.4f, 10f)
+            lineTo(10.4f, 16.8f)
+            moveTo(13.6f, 10f)
+            lineTo(13.6f, 16.8f)
+        }
+    }
+
     /** Two overlapping sheets. Copy. */
     val Copy: ImageVector = icon("lm.copy") {
         stroke(width = 1.8f) {

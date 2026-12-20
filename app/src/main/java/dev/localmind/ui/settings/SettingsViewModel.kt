@@ -88,6 +88,8 @@ class SettingsViewModel(
     fun setBrowserAutomation(v: Boolean) = run { container.settings.setBrowserAutomation(v) }
     fun setThinking(v: Boolean) = run { container.settings.setThinking(v) }
     fun setContext(size: Int) = run { container.settings.setContextSize(size) }
+
+    fun setTheme(mode: String) = launch { container.settings.setThemeMode(mode) }
     fun setGpuLayers(layers: Int) = run { container.settings.setGpuLayers(layers) }
     fun setUnverified(v: Boolean) = run { container.settings.setAllowUnverifiedModels(v) }
     fun setRounds(ordinary: Int, complex: Int) = run { container.settings.setToolRounds(ordinary, complex) }

@@ -52,8 +52,21 @@ data class AppSettings(
     val allowUnverifiedModels: Boolean = false,
 
     val searchEndpoint: String = DEFAULT_SEARCH_ENDPOINT,
+
+    /** "system", "light" or "dark". Applied at the theme, not just stored. */
+    val themeMode: String = THEME_SYSTEM,
 ) {
     companion object {
+        const val THEME_SYSTEM = "system"
+        const val THEME_LIGHT = "light"
+        const val THEME_DARK = "dark"
+
+        /** True when the theme should render dark for this mode. */
+        fun isDark(mode: String, systemIsDark: Boolean): Boolean = when (mode) {
+            THEME_LIGHT -> false
+            THEME_DARK -> true
+            else -> systemIsDark
+        }
         const val DEFAULT_SEARCH_ENDPOINT = "https://html.duckduckgo.com/html/?q="
         const val DEFAULT_CONTEXT = 4096
         const val EXTENDED_CONTEXT = 8192
@@ -83,6 +96,7 @@ class SettingsRepository(private val context: Context) {
         val roundsComplex = intPreferencesKey("rounds_complex")
         val allowUnverified = booleanPreferencesKey("allow_unverified_models")
         val searchEndpoint = stringPreferencesKey("search_endpoint")
+        val themeMode = stringPreferencesKey("theme_mode")
     }
 
     val settings: Flow<AppSettings> = context.settingsStore.data.map { prefs ->
@@ -106,6 +120,7 @@ class SettingsRepository(private val context: Context) {
             toolRoundsComplex = prefs[Keys.roundsComplex] ?: 10,
             allowUnverifiedModels = prefs[Keys.allowUnverified] ?: false,
             searchEndpoint = prefs[Keys.searchEndpoint] ?: AppSettings.DEFAULT_SEARCH_ENDPOINT,
+            themeMode = prefs[Keys.themeMode] ?: AppSettings.THEME_SYSTEM,
         )
     }
 
@@ -138,6 +153,13 @@ class SettingsRepository(private val context: Context) {
         it[Keys.roundsComplex] = complex.coerceIn(1, 16)
     }
     suspend fun setAllowUnverifiedModels(enabled: Boolean) = edit { it[Keys.allowUnverified] = enabled }
+
+    suspend fun setThemeMode(mode: String) = edit {
+        it[Keys.themeMode] = when (mode) {
+            AppSettings.THEME_LIGHT, AppSettings.THEME_DARK -> mode
+            else -> AppSettings.THEME_SYSTEM
+        }
+    }
     suspend fun setSearchEndpoint(endpoint: String) = edit { it[Keys.searchEndpoint] = endpoint }
 
     suspend fun wipe() {

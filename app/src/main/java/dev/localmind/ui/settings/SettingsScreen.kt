@@ -1,11 +1,11 @@
 package dev.localmind.ui.settings
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,30 +13,44 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import dev.localmind.inference.EngineState
+import dev.localmind.BuildConfig
+import dev.localmind.data.settings.AppSettings
 import dev.localmind.ui.common.Divider
 import dev.localmind.ui.common.LMCard
-import dev.localmind.ui.common.MetaRow
 import dev.localmind.ui.common.ScreenTitle
 import dev.localmind.ui.common.SecondaryButton
 import dev.localmind.ui.common.SectionLabel
+import dev.localmind.ui.common.Space
 import dev.localmind.ui.common.ToggleRow
 import dev.localmind.ui.theme.LM
 import dev.localmind.ui.theme.LMIcons
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
+/**
+ * Settings, as a category index with a page per category.
+ *
+ * It used to be one long scroll that mixed agent permissions, runtime knobs, the
+ * workspace links and destructive actions in the order they were written. That
+ * is not a settings screen, it is a list of everything the app can do. Now:
+ * eight categories, each with a one-line summary of its current state, and one
+ * page behind each.
+ */
 @Composable
 fun SettingsScreen(
     state: SettingsUiState,
@@ -60,279 +74,601 @@ fun SettingsScreen(
     onOpenChanges: () -> Unit,
     onOpenBrowser: () -> Unit,
     onOpenJobs: () -> Unit,
+    onTheme: (String) -> Unit,
 ) {
+    var page by remember { mutableStateOf(SettingsPage.Index) }
+
+    BackHandler(enabled = page != SettingsPage.Index) { page = SettingsPage.Index }
+
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        ScreenTitle(title = "Settings", subtitle = "Everything on this device", icon = LMIcons.Chip)
+        if (page == SettingsPage.Index) {
+            ScreenTitle(
+                title = "Settings",
+                subtitle = "Everything on this device",
+                icon = LMIcons.Chip,
+            )
+        } else {
+            ScreenTitle(
+                title = page.title,
+                subtitle = page.summary,
+                icon = page.icon,
+            )
+        }
         Divider()
 
-        Column(Modifier.padding(20.dp)) {
-            // The drawer no longer lists the work surfaces; they live here.
-            SectionLabel("WORKSPACE")
-            LMCard {
-                Column {
-                    SettingsLink("Model", "Download, verify and load a GGUF", LMIcons.Chip, onOpenModels)
-                    SettingsLink("Project", "Choose the folder the agent may touch", LMIcons.Folder, onOpenProject)
-                    SettingsLink("Changes", "Patches waiting for your approval", LMIcons.Diff, onOpenChanges)
-                    SettingsLink("Browser", "Controlled web pages and research", LMIcons.Globe, onOpenBrowser)
-                    SettingsLink("Jobs", "Builds, tests and their real exit codes", LMIcons.Terminal, onOpenJobs)
-                }
-            }
+        Column(Modifier.padding(Space.xl)) {
+            when (page) {
+                SettingsPage.Index -> CategoryIndex(state, onSelect = { page = it })
 
-            SectionLabel("AGENT PERMISSIONS")
-            LMCard {
-                Column {
-                    ToggleRow(
-                        label = "Patch approval",
-                        description = "Every diff waits for your tap. Leave this on.",
-                        checked = state.settings.requirePatchApproval,
-                        onChange = onPatchApproval,
-                    )
-                    ToggleRow(
-                        label = "Auto-write (narrow)",
-                        description = "Only text files inside the workspace, under 64 KB, never .git or secrets",
-                        checked = state.settings.allowAutoWrite,
-                        onChange = onAutoWrite,
-                    )
-                    ToggleRow(
-                        label = "Delete par poochho",
-                        description = "Deletes always ask, even in auto-write",
-                        checked = state.settings.confirmDelete,
-                        onChange = onConfirmDelete,
-                    )
-                    ToggleRow(
-                        label = "Share par poochho",
-                        description = "The share sheet never opens on its own",
-                        checked = state.settings.confirmShare,
-                        onChange = onConfirmShare,
-                    )
-                }
+                SettingsPage.General -> GeneralPage(state, onTheme)
+                SettingsPage.Model -> ModelPage(
+                    state = state,
+                    onContext = onContext,
+                    onGpuLayers = onGpuLayers,
+                    onThinking = onThinking,
+                    onUnload = onUnloadModel,
+                    onOpenModels = onOpenModels,
+                )
+                SettingsPage.Agent -> AgentPage(
+                    state = state,
+                    onPatchApproval = onPatchApproval,
+                    onAutoWrite = onAutoWrite,
+                    onConfirmDelete = onConfirmDelete,
+                    onConfirmShare = onConfirmShare,
+                    onUnverifiedModels = onUnverifiedModels,
+                )
+                SettingsPage.Workspace -> WorkspacePage(
+                    state = state,
+                    onOpenProject = onOpenProject,
+                    onOpenChanges = onOpenChanges,
+                    onOpenJobs = onOpenJobs,
+                )
+                SettingsPage.Network -> NetworkPage(
+                    state = state,
+                    onNetwork = onNetwork,
+                    onBrowserAutomation = onBrowserAutomation,
+                    onOpenBrowser = onOpenBrowser,
+                )
+                SettingsPage.Storage -> StoragePage(
+                    state = state,
+                    onExportAudit = onExportAudit,
+                    onClearAudit = onClearAudit,
+                    onWipe = onWipe,
+                    onBatteryExemption = onBatteryExemption,
+                    onOpenModels = onOpenModels,
+                )
+                SettingsPage.Diagnostics -> DiagnosticsPage(state)
+                SettingsPage.About -> AboutPage(state)
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("NETWORK")
-            LMCard {
-                Column {
-                    ToggleRow(
-                        label = "Web research",
-                        description = "Search and read pages. Off by default; nothing leaves the phone while off",
-                        checked = state.settings.allowNetwork,
-                        onChange = onNetwork,
-                    )
-                    ToggleRow(
-                        label = "Browser automation",
-                        description = "A second, separate grant: lets the agent click and type on a live page",
-                        checked = state.settings.allowBrowserAutomation,
-                        onChange = onBrowserAutomation,
-                    )
-                }
-            }
+/** The eight categories, and what each one currently says about itself. */
+enum class SettingsPage(val title: String, val icon: ImageVector, val summary: String) {
+    Index("Settings", LMIcons.Chip, ""),
+    General("General", LMIcons.Cog, "Appearance and motion"),
+    Model("AI & Model", LMIcons.Chip, "Model, context and memory"),
+    Agent("Agent", LMIcons.Terminal, "Approvals and tool permissions"),
+    Workspace("Workspace", LMIcons.Folder, "Project folder and index"),
+    Network("Network & Browser", LMIcons.Globe, "Web research and automation"),
+    Storage("Storage & Data", LMIcons.Trash, "Audit log, cache and local data"),
+    Diagnostics("Diagnostics", LMIcons.Warning, "Device, memory and engine"),
+    About("About", LMIcons.Info, "Version, licences and privacy"),
+}
 
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("MODEL")
-            LMCard {
-                Column {
-                    MetaRow(
-                        "Engine",
-                        when (state.engine.phase) {
-                            EngineState.Phase.UNLOADED -> "unloaded"
-                            EngineState.Phase.LOADING -> "loading"
-                            EngineState.Phase.READY -> "ready"
-                            EngineState.Phase.GENERATING -> "generating"
-                            EngineState.Phase.UNLOADING -> "unloading"
-                            EngineState.Phase.FAILED -> "failed"
-                        },
-                    )
-                    MetaRow("Load time", "${state.engine.loadDurationMs} ms")
-                    ToggleRow(
-                        label = "Thinking block",
-                        description = "Off is faster. Benchmark it before turning it on",
-                        checked = state.settings.thinkingEnabled,
-                        onChange = onThinking,
-                    )
-                    ToggleRow(
-                        label = "Accept unverified models",
-                        description = "Allow a download whose SHA-256 is not recorded. Off is safer",
-                        checked = state.settings.allowUnverifiedModels,
-                        onChange = onUnverifiedModels,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text("Background", style = LM.type.body, color = LM.colors.text)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Inference and jobs run in a foreground service. Some phones stop even that; " +
-                            "ask the system to leave LocalMind alone.",
-                        style = LM.type.caption,
-                        color = LM.colors.text3,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SecondaryButton(
-                        "Allow background running",
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = onBatteryExemption,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text("Context", style = LM.type.body, color = LM.colors.text)
-                    Spacer(Modifier.height(6.dp))
-                    Row {
-                        Chip("2048", state.settings.contextSize == 2048) { onContext(2048) }
-                        Spacer(Modifier.width(8.dp))
-                        Chip("4096", state.settings.contextSize == 4096) { onContext(4096) }
-                        Spacer(Modifier.width(8.dp))
-                        Chip("8192", state.settings.contextSize == 8192) { onContext(8192) }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "4096 is the default. 8192 gives the model room to write a longer file, " +
-                            "and costs more RAM for the KV cache.",
-                        style = LM.type.caption,
-                        color = LM.colors.text3,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text("GPU layers: ${state.settings.gpuLayers}", style = LM.type.body, color = LM.colors.text)
-                    Spacer(Modifier.height(6.dp))
-                    Row {
-                        Chip("CPU (0)", state.settings.gpuLayers == 0) { onGpuLayers(0) }
-                        Spacer(Modifier.width(8.dp))
-                        Chip("All (99)", state.settings.gpuLayers == 99) { onGpuLayers(99) }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    SecondaryButton("Unload model", modifier = Modifier.fillMaxWidth(), onClick = onUnloadModel)
-                }
-            }
+@Composable
+private fun CategoryIndex(state: SettingsUiState, onSelect: (SettingsPage) -> Unit) {
+    val loaded = state.engine.phase.name.lowercase()
+    val mode = when (state.settings.themeMode) {
+        AppSettings.THEME_LIGHT -> "Light"
+        AppSettings.THEME_DARK -> "Dark"
+        else -> "System"
+    }
 
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("PHONE")
-            LMCard {
-                Column {
-                    MetaRow("RAM", "${state.health.memoryFreeMb} MB free of ${state.health.memoryTotalMb} MB")
-                    MetaRow("Storage", String.format(Locale.ENGLISH, "%.0f GB free", state.health.storageFreeGb))
-                    MetaRow(
-                        "Battery",
-                        "${state.health.batteryPercent}% · " +
-                            String.format(Locale.ENGLISH, "%.0f", state.health.batteryTempC) + "°C" +
-                            if (state.health.charging) " · charging" else "",
-                    )
-                    MetaRow(
-                        "Thermal",
-                        state.health.thermalLabel,
-                        tone = if (state.health.thermalThrottle) LM.colors.waiting else null,
-                    )
-                    if (state.health.lowRam) MetaRow("Low-RAM device", "yes", tone = LM.colors.waiting)
-                }
-            }
+    LMCard {
+        Column {
+            CategoryRow(SettingsPage.General, "Appearance · $mode", onSelect)
+            CategoryRow(SettingsPage.Model, "$loaded · ${state.settings.contextSize} ctx", onSelect)
+            CategoryRow(
+                SettingsPage.Agent,
+                if (state.settings.requirePatchApproval) "approval required" else "approval off",
+                onSelect,
+            )
+            CategoryRow(
+                SettingsPage.Workspace,
+                if (state.settings.workspaceUri.isNullOrBlank()) "no folder" else "folder chosen",
+                onSelect,
+            )
+            CategoryRow(
+                SettingsPage.Network,
+                when {
+                    state.settings.allowBrowserAutomation -> "research + automation"
+                    state.settings.allowNetwork -> "research on"
+                    else -> "offline"
+                },
+                onSelect,
+            )
+            CategoryRow(SettingsPage.Storage, "audit log and local data", onSelect)
+            CategoryRow(SettingsPage.Diagnostics, "${state.health.memoryFreeMb} MB free", onSelect)
+            CategoryRow(SettingsPage.About, "1.1.0 · build ${BuildConfig.VERSION_CODE}", onSelect)
+        }
+    }
 
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("AUDIT LOG")
-            LMCard {
-                Column {
-                    if (state.audit.isEmpty()) {
-                        Text(
-                            "Nothing yet. Every tool call will appear here.",
-                            style = LM.type.body,
-                            color = LM.colors.text2,
-                        )
-                    } else {
-                        val formatter = SimpleDateFormat("d MMM HH:mm", Locale.ENGLISH)
-                        for (record in state.audit.take(8)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(record.tool, style = LM.type.mono, color = LM.colors.text)
-                                    Text(record.summary, style = LM.type.caption, color = LM.colors.text3, maxLines = 1)
-                                }
-                                Text(formatter.format(Date(record.at)), style = LM.type.caption, color = LM.colors.text3)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SecondaryButton("Export", modifier = Modifier.weight(1f), onClick = onExportAudit)
-                        SecondaryButton("Clear", modifier = Modifier.weight(1f), onClick = onClearAudit)
-                    }
-                    state.auditExport?.let {
-                        Spacer(Modifier.height(8.dp))
-                        Text(it.take(300), style = LM.type.mono, color = LM.colors.text3, maxLines = 8)
-                    }
-                }
-            }
+    Spacer(Modifier.height(Space.m))
+    Text(
+        "Everything here is stored on this device and applied immediately. " +
+            "Nothing is synced, and there is no account.",
+        style = LM.type.caption,
+        color = LM.colors.text3,
+    )
+}
 
-            Spacer(Modifier.height(18.dp))
-            SectionLabel("DATA AND PRIVACY")
-            LMCard {
-                Column {
-                    Text(
-                        "Nothing is backed up. The chat database, audit log, memory, browser " +
-                            "session and models are excluded from cloud backup and device transfer.",
-                        style = LM.type.caption,
-                        color = LM.colors.text2,
-                    )
+@Composable
+private fun CategoryRow(page: SettingsPage, detail: String, onSelect: (SettingsPage) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onSelect(page) }
+            .padding(vertical = Space.m),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(page.icon, contentDescription = null, tint = LM.colors.text3, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(Space.m))
+        Column(Modifier.weight(1f)) {
+            Text(page.title, style = LM.type.body, color = LM.colors.text)
+            Text(detail, style = LM.type.caption, color = LM.colors.text3)
+        }
+        Icon(LMIcons.Chevron, contentDescription = null, tint = LM.colors.text3, modifier = Modifier.size(14.dp))
+    }
+}
+
+@Composable
+private fun GeneralPage(state: SettingsUiState, onTheme: (String) -> Unit) {
+    SectionLabel("Appearance")
+    LMCard {
+        Column {
+            Text("Theme", style = LM.type.body, color = LM.colors.text)
+            Spacer(Modifier.height(Space.s))
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                Option("System", state.settings.themeMode == AppSettings.THEME_SYSTEM) {
+                    onTheme(AppSettings.THEME_SYSTEM)
+                }
+                Option("Light", state.settings.themeMode == AppSettings.THEME_LIGHT) {
+                    onTheme(AppSettings.THEME_LIGHT)
+                }
+                Option("Dark", state.settings.themeMode == AppSettings.THEME_DARK) {
+                    onTheme(AppSettings.THEME_DARK)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            SecondaryButton("Delete all local data", modifier = Modifier.fillMaxWidth(), onClick = onWipe)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(Space.s))
             Text(
-                "Conversations, memory, audit, trash and the browser session are deleted. Downloaded models stay.",
+                "System follows the phone. Light is the same palette inverted, not a second design.",
                 style = LM.type.caption,
                 color = LM.colors.text3,
             )
+        }
+    }
 
-            state.message?.let {
-                Spacer(Modifier.height(12.dp))
-                Text(it, style = LM.type.caption, color = LM.colors.signal)
+    SectionLabel("Language")
+    LMCard {
+        Text(
+            "The interface is English. The agent understands Hindi, Hinglish and English prompts, " +
+                "but task classification is still English-first — see docs/AUDIT.md (B4).",
+            style = LM.type.caption,
+            color = LM.colors.text2,
+        )
+    }
+}
+
+@Composable
+private fun ModelPage(
+    state: SettingsUiState,
+    onContext: (Int) -> Unit,
+    onGpuLayers: (Int) -> Unit,
+    onThinking: (Boolean) -> Unit,
+    onUnload: () -> Unit,
+    onOpenModels: () -> Unit,
+) {
+    SectionLabel("Model")
+    LMCard {
+        Column {
+            Text(
+                state.settings.activeModelFile?.takeIf { it.isNotBlank() } ?: "No model selected",
+                style = LM.type.body,
+                color = LM.colors.text,
+            )
+            Text(
+                "Engine: ${state.engine.phase.name.lowercase()}" +
+                    if (state.engine.error.isNullOrBlank()) "" else " · ${state.engine.error}",
+                style = LM.type.caption,
+                color = LM.colors.text3,
+            )
+            Spacer(Modifier.height(Space.m))
+            SecondaryButton("Open the model catalog", Modifier.fillMaxWidth(), onClick = onOpenModels)
+            Spacer(Modifier.height(Space.s))
+            SecondaryButton("Unload the model", Modifier.fillMaxWidth(), onClick = onUnload)
+        }
+    }
+
+    SectionLabel("Context window")
+    LMCard {
+        Column {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                for (size in listOf(2048, 4096, 8192)) {
+                    Option("$size", state.settings.contextSize == size) { onContext(size) }
+                }
             }
+            Spacer(Modifier.height(Space.s))
+            Text(
+                "4096 is the default. 8192 gives the model room to write a longer file and costs " +
+                    "more RAM for the KV cache. The prompt assembler uses this number, not a fixed one.",
+                style = LM.type.caption,
+                color = LM.colors.text3,
+            )
+        }
+    }
 
-            Spacer(Modifier.height(24.dp))
-            Text("LocalMind 1.1.0 · on-device · no cloud", style = LM.type.caption, color = LM.colors.text3)
+    SectionLabel("Thinking")
+    LMCard {
+        ToggleRow(
+            label = "Thinking mode",
+            description = "Use the model's own reasoning block before the answer. Slower, better on hard code.",
+            checked = state.settings.thinkingEnabled,
+            onChange = onThinking,
+        )
+    }
+
+    SectionLabel("GPU layers")
+    LMCard {
+        Column {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                for (layers in listOf(0, 10, 99)) {
+                    Option(if (layers == 0) "CPU" else "$layers", state.settings.gpuLayers == layers) {
+                        onGpuLayers(layers)
+                    }
+                }
+            }
+            Spacer(Modifier.height(Space.s))
+            Text(
+                "0 is CPU, and is what every device has been tested with. A non-zero value is passed " +
+                    "to llama.cpp as-is; if the backend cannot use it, the load fails with the reason " +
+                    "on the Models screen rather than silently falling back.",
+                style = LM.type.caption,
+                color = LM.colors.text3,
+            )
         }
     }
 }
 
 @Composable
-private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun AgentPage(
+    state: SettingsUiState,
+    onPatchApproval: (Boolean) -> Unit,
+    onAutoWrite: (Boolean) -> Unit,
+    onConfirmDelete: (Boolean) -> Unit,
+    onConfirmShare: (Boolean) -> Unit,
+    onUnverifiedModels: (Boolean) -> Unit,
+) {
+    SectionLabel("Approvals")
+    LMCard {
+        Column {
+            ToggleRow(
+                label = "Patch approval",
+                description = "Every diff waits for your tap. Leave this on.",
+                checked = state.settings.requirePatchApproval,
+                onChange = onPatchApproval,
+            )
+            ToggleRow(
+                label = "Auto-write (narrow)",
+                description = "Only text files inside the workspace, under 64 KB, never .git or secrets",
+                checked = state.settings.allowAutoWrite,
+                onChange = onAutoWrite,
+            )
+            ToggleRow(
+                label = "Confirm before delete",
+                description = "Ask before removing a file in the workspace",
+                checked = state.settings.confirmDelete,
+                onChange = onConfirmDelete,
+            )
+            ToggleRow(
+                label = "Confirm before sharing",
+                description = "Ask before sending a file out of the app",
+                checked = state.settings.confirmShare,
+                onChange = onConfirmShare,
+            )
+        }
+    }
+
+    SectionLabel("Model trust")
+    LMCard {
+        ToggleRow(
+            label = "Accept models without a pinned checksum",
+            description = "Off means only artifacts with a SHA-256 in the catalog can be installed. " +
+                "Turning this on asks once per file and shows the artifact as UNVERIFIED.",
+            checked = state.settings.allowUnverifiedModels,
+            onChange = onUnverifiedModels,
+        )
+    }
+
+    Spacer(Modifier.height(Space.m))
+    Text(
+        "These are the only switches that change what the agent may do. They are enforced in " +
+            "PolicyGate, not by the model's cooperation.",
+        style = LM.type.caption,
+        color = LM.colors.text3,
+    )
+}
+
+@Composable
+private fun WorkspacePage(
+    state: SettingsUiState,
+    onOpenProject: () -> Unit,
+    onOpenChanges: () -> Unit,
+    onOpenJobs: () -> Unit,
+) {
+    SectionLabel("Project")
+    LMCard {
+        Column {
+            Text(
+                if (state.settings.workspaceUri.isNullOrBlank()) "No folder selected" else "Folder granted",
+                style = LM.type.body,
+                color = LM.colors.text,
+            )
+            Text(
+                "Access arrives through the system folder picker and covers exactly that tree. " +
+                    "Revoking it in the system settings makes every file tool fail with a clear message.",
+                style = LM.type.caption,
+                color = LM.colors.text3,
+            )
+            Spacer(Modifier.height(Space.m))
+            SecondaryButton("Choose or change the folder", Modifier.fillMaxWidth(), onClick = onOpenProject)
+        }
+    }
+
+    SectionLabel("Work")
+    LMCard {
+        Column {
+            LinkRow("Changes", "Patches waiting for approval", LMIcons.Diff, onOpenChanges)
+            LinkRow("Jobs", "Builds, tests and their real exit codes", LMIcons.Terminal, onOpenJobs)
+        }
+    }
+}
+
+@Composable
+private fun NetworkPage(
+    state: SettingsUiState,
+    onNetwork: (Boolean) -> Unit,
+    onBrowserAutomation: (Boolean) -> Unit,
+    onOpenBrowser: () -> Unit,
+) {
+    SectionLabel("Network")
+    LMCard {
+        Column {
+            ToggleRow(
+                label = "Web research",
+                description = "Fetch pages for answers. Off by default; the model is local either way.",
+                checked = state.settings.allowNetwork,
+                onChange = onNetwork,
+            )
+            ToggleRow(
+                label = "Browser automation",
+                description = "A second, later grant. Clicking on a page is not the same as reading it.",
+                checked = state.settings.allowBrowserAutomation,
+                onChange = onBrowserAutomation,
+            )
+        }
+    }
+
+    SectionLabel("Checks")
+    LMCard {
+        Column {
+            Text(
+                "Requests are https-only, credentials in a URL are refused, and every host is " +
+                    "resolved and checked against loopback, private ranges and the metadata endpoints " +
+                    "before a byte is fetched — on the first request and on every redirect.",
+                style = LM.type.caption,
+                color = LM.colors.text2,
+            )
+            Spacer(Modifier.height(Space.m))
+            SecondaryButton("Open the browser", Modifier.fillMaxWidth(), onClick = onOpenBrowser)
+        }
+    }
+}
+
+@Composable
+private fun StoragePage(
+    state: SettingsUiState,
+    onExportAudit: () -> Unit,
+    onClearAudit: () -> Unit,
+    onWipe: () -> Unit,
+    onBatteryExemption: () -> Unit,
+    onOpenModels: () -> Unit,
+) {
+    SectionLabel("Audit log")
+    LMCard {
+        Column {
+            Text(
+                "Every tool call, approval and refusal is recorded locally. It never leaves the device " +
+                    "unless you copy it out.",
+                style = LM.type.caption,
+                color = LM.colors.text2,
+            )
+            Spacer(Modifier.height(Space.m))
+            SecondaryButton("Export as JSON", Modifier.fillMaxWidth(), onClick = onExportAudit)
+            Spacer(Modifier.height(Space.s))
+            SecondaryButton("Clear the audit log", Modifier.fillMaxWidth(), onClick = onClearAudit)
+        }
+    }
+
+    SectionLabel("Models")
+    LMCard {
+        Column {
+            Text(
+                "Models live in the app's private folder. Deleting one frees its full size; " +
+                    "a partial download keeps its .part file so it can resume.",
+                style = LM.type.caption,
+                color = LM.colors.text2,
+            )
+            Spacer(Modifier.height(Space.m))
+            SecondaryButton("Manage models", Modifier.fillMaxWidth(), onClick = onOpenModels)
+        }
+    }
+
+    SectionLabel("Background")
+    LMCard {
+        Column {
+            Text(
+                "Inference and jobs run in a foreground service. Some phones stop even that; " +
+                    "ask the system to leave LocalMind alone.",
+                style = LM.type.caption,
+                color = LM.colors.text2,
+            )
+            Spacer(Modifier.height(Space.m))
+            SecondaryButton("Allow background running", Modifier.fillMaxWidth(), onClick = onBatteryExemption)
+        }
+    }
+
+    SectionLabel("Delete")
+    LMCard(emphasis = dev.localmind.ui.common.Emphasis.Flat) {
+        Column {
+            Text(
+                "Removes every conversation, the audit log, the memory store and the project index. " +
+                    "Models stay, because they are a download you already paid for.",
+                style = LM.type.caption,
+                color = LM.colors.text2,
+            )
+            Spacer(Modifier.height(Space.m))
+            DangerButton("Delete all local data", onWipe)
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsPage(state: SettingsUiState) {
+    SectionLabel("Device")
+    LMCard {
+        Column {
+            MetricRow("RAM free", "${state.health.memoryFreeMb} MB")
+            MetricRow("RAM total", "${state.health.memoryTotalMb} MB")
+            MetricRow("Storage free", String.format(java.util.Locale.ENGLISH, "%.1f GB", state.health.storageFreeGb))
+            MetricRow("Battery", "${state.health.batteryPercent}% · ${String.format(java.util.Locale.ENGLISH, "%.1f", state.health.batteryTempC)} °C")
+            MetricRow("Thermal", state.health.thermalLabel)
+            MetricRow("Low-RAM device", if (state.health.lowRam) "yes" else "no")
+        }
+    }
+
+    SectionLabel("Engine")
+    LMCard {
+        Column {
+            MetricRow("Phase", state.engine.phase.name.lowercase())
+            MetricRow("Model", state.engine.modelPath?.substringAfterLast('/') ?: "none")
+            MetricRow("Context", "${state.engine.contextSize}")
+            MetricRow("Backend", state.engine.description.ifBlank { "not in this build" })
+            state.engine.error?.takeIf { it.isNotBlank() }?.let {
+                Spacer(Modifier.height(Space.s))
+                Text(it, style = LM.type.mono, color = LM.colors.danger)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutPage(state: SettingsUiState) {
+    SectionLabel("Build")
+    LMCard {
+        Column {
+            MetricRow("Version", BuildConfig.VERSION_NAME)
+            MetricRow("Version code", "${BuildConfig.VERSION_CODE}")
+            MetricRow("Package", BuildConfig.APPLICATION_ID)
+            MetricRow("Engine", state.engine.description.ifBlank { "not in this build" })
+        }
+    }
+
+    SectionLabel("Licences")
+    LMCard {
+        Text(
+            "llama.cpp and the GGUF models are MIT and Apache-2.0 respectively; the model catalog " +
+                "carries the exact licence and revision for each entry. JetBrains Mono is licensed " +
+                "under the SIL Open Font License.",
+            style = LM.type.caption,
+            color = LM.colors.text2,
+        )
+    }
+
+    SectionLabel("Privacy")
+    LMCard {
+        Text(
+            "Nothing leaves the device unless you turn on web research or press export. There is no " +
+                "account, no telemetry and no cloud backup — the manifest sets allowBackup to false.",
+            style = LM.type.caption,
+            color = LM.colors.text2,
+        )
+    }
+}
+
+// --- small pieces -----------------------------------------------------------
+
+@Composable
+private fun Option(label: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         label,
         style = LM.type.caption,
         color = if (selected) LM.colors.signal else LM.colors.text2,
         modifier = Modifier
             .clip(RoundedCornerShape(9.dp))
-            .border(1.dp, if (selected) LM.colors.signal else LM.colors.line2, RoundedCornerShape(9.dp))
-            .background(LM.colors.surface)
+            .background(if (selected) LM.colors.signalSoft else LM.colors.surface3)
+            .border(1.dp, if (selected) LM.colors.signalLine else LM.colors.line, RoundedCornerShape(9.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = Space.m, vertical = 8.dp),
     )
 }
 
-/** A row that opens another screen. */
 @Composable
-private fun SettingsLink(
-    title: String,
-    detail: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-) {
+private fun LinkRow(title: String, detail: String, icon: ImageVector, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = Space.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = LM.colors.text3, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(title, style = LM.type.body, color = LM.colors.text)
             Text(detail, style = LM.type.caption, color = LM.colors.text3)
         }
         Icon(LMIcons.Chevron, contentDescription = null, tint = LM.colors.text3, modifier = Modifier.size(14.dp))
+    }
+}
+
+@Composable
+private fun MetricRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Text(label, style = LM.type.caption, color = LM.colors.text3, modifier = Modifier.weight(1f))
+        Text(value, style = LM.type.mono, color = LM.colors.text)
+    }
+}
+
+@Composable
+private fun DangerButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(LM.colors.dangerSoft)
+            .border(1.dp, LM.colors.danger.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = Space.m),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = LM.type.button, color = LM.colors.danger)
     }
 }
