@@ -125,6 +125,17 @@ class PolicyGate(private val tokens: ApprovalTokenStore) {
  */
 object AutoWritePolicy {
 
+    /**
+     * The scoped rule for a path, supplied by the file store at startup.
+     *
+     * A scoped `approval`, `read-only` or `deny` rule means auto-write does not
+     * happen there: approval still works through the patch flow, but nothing is
+     * written without a tap. Defaults to "allow" so a unit test that does not
+     * care about scopes does not have to supply one.
+     */
+    @Volatile
+    var scopeEffect: (String) -> String = { "allow" }
+
     private val allowedExtensions = setOf(
         "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "rs", "go", "c", "h", "cpp", "hpp",
         "md", "txt", "json", "yaml", "yml", "xml", "gradle", "toml", "csv", "html", "css", "sh",
@@ -141,6 +152,8 @@ object AutoWritePolicy {
         if (toolName != "fs_write") return false
         val relative = runCatching { PathGuard.relative(path) }.getOrNull() ?: return false
         if (relative.isEmpty()) return false
+        // A scoped rule narrows what may be written without asking.
+        if (scopeEffect(relative).lowercase() != "allow") return false
         if (relative.split('/').any { it == ".git" }) return false
         val name = relative.substringAfterLast('/').lowercase()
         if (forbiddenNames.any { name.contains(it) }) return false

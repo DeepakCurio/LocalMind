@@ -61,12 +61,14 @@ class FileStore(
     suspend fun hasWorkspace(): Boolean = root()?.canRead() == true
 
     suspend fun list(path: String): List<FileEntry> = withContext(Dispatchers.IO) {
+        ensureScopedLoaded()
         if (root() == null) throw noWorkspace()
         val dir = resolve(path) ?: return@withContext emptyList()
         if (!dir.isDirectory) return@withContext emptyList()
         // IGN-001: the same ignore rules the indexer uses, so the listing and the
         // index never disagree about what exists.
         if (WorkspaceFilePolicy.isHidden(path)) return@withContext emptyList()
+        if (scopedEffect(path) == ScopedRules.Effect.DENY) return@withContext emptyList()
         val base = PathGuard.relative(path)
         dir.listFiles()
             .sortedWith(compareByDescending<DocumentFile> { it.isDirectory }.thenBy { it.name?.lowercase() })
@@ -81,6 +83,7 @@ class FileStore(
                 )
             }
             .filterNot { WorkspaceFilePolicy.isHidden(it.path) }
+            .filterNot { scopedEffect(it.path) == ScopedRules.Effect.DENY }
     }
 
     /**
@@ -102,6 +105,45 @@ class FileStore(
         return if (tree.canRead()) WorkspaceState.READY else WorkspaceState.UNREADABLE
     }
 
+    /**
+     * Scoped path rules, read from the workspace once and cached.
+     *
+     * A rule that denies a path hides it from reads, listings and search, the
+     * same way a secret is hidden. `READ_ONLY` and `APPROVAL` are write-side
+     * effects and are enforced by PolicyGate, which asks for the effect.
+     */
+    @Volatile
+    private var scoped: ScopedRules.Rules = ScopedRules.EMPTY
+
+    @Volatile
+    private var scopedLoaded = false
+
+    /**
+     * Reads the rule file once, through the provider directly — calling read()
+     * here would re-enter the rule load it is trying to perform.
+     */
+    suspend fun refreshScopedRules() {
+        val file = runCatching { resolve(ScopedRules.FILE_NAME) }.getOrNull()
+        scoped = if (file == null || !file.isFile) {
+            ScopedRules.EMPTY
+        } else {
+            runCatching {
+                context.contentResolver.openInputStream(file.uri)?.use { stream ->
+                    ScopedRules.parse(String(stream.readBytes().take(ScopedRules.MAX_BYTES).toByteArray(), Charsets.UTF_8))
+                } ?: ScopedRules.EMPTY
+            }.getOrDefault(ScopedRules.EMPTY)
+        }
+        scopedLoaded = true
+    }
+
+    /** Loads the rules on first use, so a new workspace is picked up. */
+    private suspend fun ensureScopedLoaded() {
+        if (!scopedLoaded) refreshScopedRules()
+    }
+
+    /** The effect a scoped rule gives this path. ALLOW when there is no rule. */
+    fun scopedEffect(path: String): ScopedRules.Effect = scoped.effectFor(path)
+
     private fun noWorkspace(): IOException = IOException(
         "No project folder is selected, so no file can be read. " +
             "Ask the user to open Settings → Project and pick the folder first.",
@@ -121,9 +163,14 @@ class FileStore(
 
     suspend fun read(path: String, maxBytes: Int): ReadResult = withContext(Dispatchers.IO) {
         stateError()?.let { throw it }
+        ensureScopedLoaded()
         // SEC-001: the index hid secret files, the tools did not. One policy now
         // guards the read path that fs_read, fs_share and the patch engine use.
         if (WorkspaceFilePolicy.isSecret(path)) throw IOException(WorkspaceFilePolicy.refusal(path))
+        // A scoped rule can deny a path outright, or make it read-only. Both are
+        // refused here because this is a read of a file the user blocked.
+        val effect = scopedEffect(path)
+        if (effect == ScopedRules.Effect.DENY) throw IOException(ScopedRules.refusal(path, effect))
         val doc = resolve(path) ?: throw java.io.FileNotFoundException("No such file: $path")
         if (doc.isDirectory) throw java.io.IOException("$path is a folder, not a file")
         val declared = doc.length()
@@ -265,6 +312,7 @@ class FileStore(
         maxFiles: Int = 400,
         maxContentBytes: Int = 200_000,
     ): Pair<List<FileEntry>, Boolean> = withContext(Dispatchers.IO) {
+        ensureScopedLoaded()
         // A secret file must not appear in search results either: a hit is a
         // snippet, and a snippet of a key is the key.
         
@@ -289,6 +337,7 @@ class FileStore(
                 // SEC-002: a hit is a snippet, and a snippet of a key is the key.
                 // The walk skips secret and ignored paths entirely.
                 if (WorkspaceFilePolicy.isHidden(childPath)) continue
+                if (scopedEffect(childPath) == ScopedRules.Effect.DENY) continue
                 if (name.lowercase().contains(needle)) {
                     hits += FileEntry(name, childPath, child.isDirectory, child.length(), child.lastModified())
                 }

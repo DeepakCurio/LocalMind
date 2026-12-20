@@ -207,7 +207,12 @@ class AppContainer(context: Context) {
     )
 
     // --- agent ------------------------------------------------------------
-    val gate = PolicyGate(approvalTokens)
+    val gate = PolicyGate(approvalTokens).also {
+        // Scoped path rules narrow what auto-write may touch.
+        dev.localmind.agent.AutoWritePolicy.scopeEffect = { path ->
+            files.scopedEffect(path).name.lowercase()
+        }
+    }
     private val assembler = ContextAssembler(engine, budget = 2048)
 
     val orchestrator = AgentOrchestrator(

@@ -120,6 +120,11 @@ class AgentOrchestrator(
             config.projectInstructions?.takeIf { it.isNotBlank() }?.let {
                 add(ContextBlock(label = "Project instructions", text = it, source = "AGENTS.md"))
             }
+            // One procedure, when the request matches one. It is text in the
+            // prompt: it cannot add a tool or widen a path.
+            SkillRegistry.select(prompt, plan.kind)?.let {
+                add(ContextBlock(label = it.title, text = SkillRegistry.block(it), source = "skill:${it.id}"))
+            }
             addAll(config.blocks)
         }
 

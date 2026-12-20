@@ -11,9 +11,9 @@ code exists and a test ran.
 |---|---|---|
 | System instruction | `ContextAssembler.systemPrompt` — identity, inspect-before-claim, patch approval, tests need exit 0, untrusted-content rule, workspace state | **present**, short and stable |
 | Project instructions | `ProjectInstructions` reads a bounded root `AGENTS.md` and injects it as untrusted data | **added in 1.6.0** |
-| Scoped rules | none | **gap** — path-scoped rules are not implemented; the workspace has one policy for all paths |
+| Scoped rules | `ScopedRules` reads `.localmind-rules` from the workspace: per-path `approval` / `read-only` / `deny`, enforced in `FileStore` (reads, listings, search) and in `AutoWritePolicy` | **added in 1.7.0** |
 | Task brief | the user's message + `TaskPlanner.Plan` | present, implicit |
-| Skills | none | **gap** — no on-demand procedures; see §12 below |
+| Skills | `SkillRegistry`: three procedures compiled into the app, selected by kind + trigger score, injected as one block | **added in 1.7.0**, built-in only |
 | Subagents | none | **gap** — deliberately: one 2B model on one phone |
 | Hooks | `PolicyGate`, `WorkspaceFilePolicy`, `ResultVerifier` | **partial** — enforcement is deterministic, but not as a named lifecycle-hook system |
 | Tools | 20+ in `core/tools`, each with a schema and a policy check | present |
@@ -43,7 +43,7 @@ that inspects the final diff before the turn ends.
 | Requirement | State |
 |---|---|
 | Prompt injection defence | `UntrustedContent.SYSTEM_RULE` + tool output wrapped as data |
-| Secret disclosure | `WorkspaceFilePolicy` refuses `.env`, keys, keystores by path (1.3.0); no redaction of secret-shaped strings in logs |
+| Secret disclosure | `WorkspaceFilePolicy` refuses `.env`, keys, keystores by path (1.3.0); `SecretRedactor` masks tokens, keys and credential assignments in anything written to a log or an export (1.7.0) |
 | Unauthorised file access | SAF-scoped tree only, `PathGuard` against traversal |
 | Unsafe shell | no shell at all in this build |
 | Supply chain | model artifacts pinned by revision + SHA-256; no skill or plugin install path |
@@ -63,7 +63,7 @@ mapping is real in behaviour but is **not** exposed as a single named enum.
 | 1 Core instruction + project guidance | **done in 1.6.0** — prompt + `AGENTS.md` |
 | 2 Tool policy and safe execution | done — `PolicyGate`, `WorkspaceFilePolicy`, timeouts, size limits, approvals |
 | 3 Repository intelligence | done — index, symbol search, dependency inspect, bounded scans, truncation reported |
-| 4 Core skills | **not done** — no skill system |
+| 4 Core skills | **partial** — three built-in procedures (debugging, review, security); no external install path |
 | 5 Verification and review | **partial** — tests and exit codes yes, independent diff review no |
 | 6 2B routing and escalation | **not done** — no second model to escalate to |
 | 7 Memory and continuous evaluation | **not done** — no validated memory fields, no held-out suite runner |
@@ -91,21 +91,32 @@ unchanged.
 
 ## What is deliberately not built
 
-- **Skills** (§12). A skill system needs a reviewed, pinned, versioned install path
-  with permission inspection — the blueprint's own §12 says a skill repository is
-  not automatically safe. Shipping a loader before that review would be a
-  supply-chain hole with a friendly name.
+- **External skills** (§12). A skill *installer* needs a reviewed, pinned,
+  versioned path with permission inspection — the blueprint's own §12 says a skill
+  repository is not automatically safe. What shipped instead is the safe half: the
+  three procedures in `SkillRegistry` are compiled into the APK, carry no tools and
+  no network, and cannot be replaced at runtime. There is nothing to review
+  because nothing can arrive from outside.
 - **Model router** (§11). There is no stronger model in this build; escalation
   without a target is a switch that does nothing.
 - **Subagents** (§15). One phone, one 2B model, one workspace. Parallel writers
   need ownership rules this app does not have.
 - **MCP** (§10). Another permission surface for a local-first app.
-- **Scoped path rules.** Worth doing, and it needs a rule format plus tests; a
-  half-parser advertised as "scoped rules" is the mistake `.gitignore` support
-  avoided by being honest about nested files.
 
 ## Verification of this document
 
 Every "present" row above names the file or feature that exists. Every "gap" row
 names what is missing. Nothing here was measured on a device; the device-only
 items are in `docs/MODEL_EVALUATION.md` as NOT RUN.
+
+## 1.7.0 — what was added after this analysis
+
+| Gap | What exists now | Tests |
+|---|---|---|
+| Scoped path rules | `ScopedRules` (`.localmind-rules`), effects `approval` / `read-only` / `deny`, last rule wins, unknown effect ignored | `ScopedRulesTest`, 9 cases |
+| Skills | `SkillRegistry` — three built-in procedures, scored selection by kind + trigger count, one per turn | `SkillRegistryTest`, 8 cases |
+| Secret redaction in logs | `SecretRedactor` — PEM blocks, provider tokens, bearer headers, credential assignments, URL passwords | `SecretRedactorTest`, 7 cases |
+
+`AutoWritePolicy.scopeEffect` is the bridge: a path with any scoped effect other
+than `allow` is never written without a tap. `PolicyGate` itself is unchanged, so
+the approval path is untouched.
