@@ -5,8 +5,22 @@ package dev.localmind.agent
  *
  * A 2B model is bad at deciding how much rope to give itself, so the plan is
  * derived from the request instead: a question gets a small round budget and no
- * write tools, a "fix this" gets the full set. This is not a planner in the
- * model sense — it is the budget and tool-scope decision, made in code.
+ * write tools, a "fix this" gets the full set. This is not a planner in the model
+ * sense — it is the budget and tool-scope decision, made in code.
+ *
+ * The previous version matched English substrings on the raw string, which had
+ * three failure modes that matter:
+ *
+ *   * "Kuch change mat karna, sirf explain karo" contains "change", so it was
+ *     classified EDIT and handed write tools. The negation was invisible.
+ *   * "Is file ko theek kar do" matched nothing, so a Hinglish edit request got
+ *     read-only tools.
+ *   * A request with two intentions ("fix this and run the tests") kept only
+ *     whichever keyword the `when` happened to check first.
+ *
+ * This version tokenises, drops negated signals, scores each intent, and keeps
+ * the intents that scored. [PolicyGate] is still the authority on whether an
+ * operation is allowed; this only decides which tools are offered.
  */
 object TaskPlanner {
 
@@ -34,57 +48,155 @@ object TaskPlanner {
 
     private val writeTools = setOf(
         "fs_write", "patch_apply", "undo_patch", "fs_delete", "fs_share",
-        "build_project", "run_tests", "lint_project",
     )
+
+    private val runTools = setOf("build_project", "run_tests", "lint_project")
 
     private val researchTools = setOf(
         "web_search", "web_open", "web_find_in_page", "web_fetch_document", "docs_search",
     )
 
+    /** English, Hinglish and Hindi, because the app is used in all three. */
+    private val writeSignals = setOf(
+        // English
+        "fix", "change", "add", "update", "refactor", "rename", "remove", "delete",
+        "implement", "write", "create", "patch", "edit", "modify", "correct",
+        // Hinglish
+        "theek", "thik", "badlo", "badal", "jodo", "hatao", "likho", "banao",
+        "sudharo", "sahi",
+        // Hindi
+        "ठीक", "बदलो", "बदल", "जोड़ो", "हटाओ", "लिखो", "बनाओ", "सुधारो", "सही",
+    )
+
+    /** Unambiguous imperatives: these always mean "execute something". */
+    private val runVerbs = setOf(
+        "run", "execute", "compile", "lint", "chalao", "chala", "चलाओ", "चला",
+    )
+
+    /** Nouns that are only an execution request when nothing is being explained. */
+    private val runNouns = setOf("build", "test", "tests", "बिल्ड", "टेस्ट")
+
+    private val researchSignals = setOf(
+        "search", "docs", "documentation", "web", "latest", "google", "browse",
+        "khojo", "खोजो",
+    )
+
+    private val explainSignals = setOf(
+        "explain", "why", "what", "how", "summarise", "summarize", "describe",
+        "samjhao", "samjha", "batao", "kyun", "kyu",
+        "समझाओ", "बताओ", "क्यों", "क्यूँ",
+    )
+
+    /** Words that reverse the signal that follows them. */
+    private val negations = setOf(
+        "not", "no", "never", "dont", "doesnt", "without", "avoid", "stop",
+        "mat", "na", "nahi", "nahin", "bina",
+        "मत", "न", "नहीं", "बिना",
+    )
+
+    /** How far back a negation still applies. "don't you dare change" is one verb. */
+    private const val NEGATION_WINDOW = 3
+
     fun plan(prompt: String, ordinaryRounds: Int, complexRounds: Int): Plan {
-        val lower = prompt.lowercase()
+        // Classify clause by clause: "No problem here, fix the typo" is two
+        // sentences, and a negation in the first must not reach the second.
+        val clauses = clausesOf(prompt)
+        fun anyClause(signals: Set<String>) = clauses.any { hasSignal(tokenize(it), signals) }
 
-        val wantsWrite = listOf(
-            "fix", "change", "add", "update", "refactor", "rename", "remove", "delete",
-            "implement", "write", "create", "patch", "edit", "modify",
-        ).any { lower.contains(it) }
-        val wantsRun = listOf("build", "test", "run", "compile", "lint").any { lower.contains(it) }
-        val wantsWeb = listOf("search", "docs", "documentation", "look up", "latest", "web").any {
-            lower.contains(it)
-        }
-        val wantsExplain = listOf("explain", "why", "what does", "how does", "summarise", "summarize")
-            .any { lower.contains(it) }
+        val wantsWrite = anyClause(writeSignals)
+        val wantsResearch = anyClause(researchSignals)
+        val wantsExplain = anyClause(explainSignals)
+        // "build error ka reason batao" is a question about a build, not a request
+        // to run one, so a noun alone does not count while something is explained.
+        val wantsRun = anyClause(runVerbs) || (anyClause(runNouns) && !wantsExplain)
 
+        // The kind is the strongest intention; the tools are every un-negated
+        // intention, so "fix this and run the tests" gets both.
         val kind = when {
-            wantsRun && wantsWrite -> Kind.EDIT
             wantsWrite -> Kind.EDIT
             wantsRun -> Kind.EXECUTE
-            wantsWeb -> Kind.RESEARCH
+            wantsResearch -> Kind.RESEARCH
             wantsExplain -> Kind.EXPLAIN
-            else -> Kind.SEARCH
+            // Nothing matched: the safe default, not "all tools". GENERAL is what
+            // it was always meant to be — the answer when the request is unclear.
+            else -> Kind.GENERAL
         }
 
-        val tools = when (kind) {
-            Kind.EXPLAIN, Kind.SEARCH -> readOnly
-            Kind.RESEARCH -> readOnly + researchTools
-            Kind.EXECUTE -> readOnly + setOf("build_project", "run_tests", "lint_project")
-            Kind.EDIT -> readOnly + writeTools
-            Kind.GENERAL -> readOnly + writeTools + researchTools
+        val tools = buildSet {
+            addAll(readOnly)
+            if (wantsWrite) addAll(writeTools)
+            if (wantsRun) addAll(runTools)
+            if (wantsResearch) addAll(researchTools)
         }
 
         val rounds = when (kind) {
-            Kind.EXPLAIN, Kind.SEARCH -> minOf(ordinaryRounds, 4)
-            Kind.RESEARCH -> ordinaryRounds
-            Kind.EXECUTE -> ordinaryRounds
+            Kind.EXPLAIN, Kind.SEARCH, Kind.GENERAL -> minOf(ordinaryRounds, 4)
+            Kind.RESEARCH, Kind.EXECUTE -> ordinaryRounds
             Kind.EDIT -> complexRounds
-            Kind.GENERAL -> ordinaryRounds
         }
+
+        val intents = buildList {
+            if (wantsWrite) add("edit")
+            if (wantsRun) add("execute")
+            if (wantsResearch) add("research")
+            if (wantsExplain) add("explain")
+        }.ifEmpty { listOf("no clear intent") }
 
         return Plan(
             kind = kind,
             maxRounds = rounds,
             allowedTools = tools,
-            reason = "Detected ${kind.name.lowercase()} task: ${rounds} rounds, ${tools.size} tools available",
+            reason = "Detected ${intents.joinToString(" + ")}: $rounds rounds, ${tools.size} tools available",
         )
     }
+
+    /**
+     * Lowercase words and digits, in any script.
+     *
+     * Splitting on everything that is not a letter or a digit means Devanagari
+     * stays in one piece and punctuation cannot hide a word ("fix," "fix." and
+     * "fix" are the same token).
+     */
+    fun tokenize(prompt: String): List<String> =
+        prompt.lowercase()
+            .split(Regex("[^\\p{L}\\p{M}\\p{N}']+"))
+            .filter { it.isNotEmpty() }
+
+    /** Splits on sentence punctuation, so a negation stays in its own clause. */
+    fun clausesOf(prompt: String): List<String> =
+        prompt.split(Regex("[,.!?;\\n]+")).filter { it.isNotBlank() }
+
+    /**
+     * True when any signal appears without a negation in front of it.
+     *
+     * A negation only reaches [NEGATION_WINDOW] tokens back, so "don't change
+     * anything" negates "change" while "do not ask me, just fix it" still lets
+     * "fix" through.
+     */
+    private fun hasSignal(tokens: List<String>, signals: Set<String>): Boolean {
+        for (index in tokens.indices) {
+            val token = tokens[index]
+            if (token !in signals) continue
+            if (isNegated(tokens, index)) continue
+            return true
+        }
+        return false
+    }
+
+    private fun isNegated(tokens: List<String>, index: Int): Boolean {
+        // Backwards, for "don't change" and "kuch mat badlo".
+        val from = maxOf(0, index - NEGATION_WINDOW)
+        for (back in index - 1 downTo from) {
+            if (isNegationWord(tokens[back])) return true
+        }
+        // Forwards, for Hinglish word order: "change mat karna", "badlo mat".
+        val to = minOf(tokens.lastIndex, index + NEGATION_WINDOW)
+        for (ahead in index + 1..to) {
+            if (isNegationWord(tokens[ahead])) return true
+        }
+        return false
+    }
+
+    private fun isNegationWord(token: String): Boolean =
+        token in negations || token.endsWith("n't")
 }
