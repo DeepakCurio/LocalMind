@@ -61,12 +61,19 @@ class ModelCatalogValidationTest {
     }
 
     @Test
-    fun `the recommended model is the smallest one offered`() {
-        val recommended = ModelCatalog.all().first { it.role == dev.localmind.data.model.Role.RECOMMENDED }
-        ModelCatalog.all().forEach { other ->
+    fun `the recommended model is the default and smaller than every optional one`() {
+        // It is no longer the smallest artifact in the catalog: the Heretic build
+        // of the same base model is 9 MB smaller. What must hold is that the
+        // default is the cheap choice, and that nothing optional undercuts it.
+        val primary = ModelCatalog.primary
+        assertTrue(
+            "the recommended entry must be first",
+            ModelCatalog.all().first().id == primary.id,
+        )
+        for (entry in ModelCatalog.optional) {
             assertTrue(
-                "${other.id} is smaller than the recommended model",
-                other.sizeBytes >= recommended.sizeBytes || other.id == recommended.id,
+                "${entry.id} is larger than the default, as intended",
+                entry.sizeBytes >= primary.sizeBytes,
             )
         }
     }

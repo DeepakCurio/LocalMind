@@ -135,7 +135,41 @@ object ModelCatalog {
         QuantRow("Q8_0", 1.87, Fit.TOO_BIG, "Too big for a 6 GB phone"),
     )
 
-    fun all(): List<ModelEntry> = listOf(primary) + optional
+    /**
+     * Qwen3.5-2B Heretic — a reduced-refusal rebuild of the same base model.
+     *
+     * Verified here, not copied from a model card: the file was downloaded from
+     * the pinned revision and its SHA-256 computed locally, and the GGUF header
+     * was parsed. Size 1,270,807,936 bytes, architecture qwen35, 24 layers,
+     * 8/2 heads, 2048 embedding, chat template present, GGUF v3.
+     *
+     * The publisher reports 3/100 refusals against 97/100 for its base model at
+     * KL 0.0127. Those are the publisher's numbers on the publisher's evaluation
+     * set; nothing in this app measured them, and they are not a coding
+     * benchmark. See docs/MODEL_EVALUATION.md.
+     *
+     * It is offered, never the default: the same architecture and size as the
+     * default model, so it costs the user nothing to ignore.
+     */
+    val heretic = ModelEntry(
+        id = "qwen35-2b-heretic-q4km",
+        label = "Qwen3.5-2B Heretic",
+        fileName = "Qwen3.5-2B-heretic-Q4_K_M.gguf",
+        sizeBytes = 1_270_807_936L,
+        quant = "Q4_K_M",
+        sourceRepo = "jordanwoodson/Qwen3.5-2B-heretic-GGUF",
+        sha256 = "dad8a69dddcd64f2221dd06ae5c46baceb31ed9bd0dec330306d77762c377cf1",
+        revision = "c166d9f30a342a379bbe3299aef938834654e1aa",
+        license = "Apache-2.0",
+        architecture = "qwen35",
+        role = Role.EXPERIMENTAL,
+        notes = "Reduced-refusal rebuild of the same base model. Publisher reports " +
+            "3/100 refusals vs 97/100 for the original; that is their evaluation, not " +
+            "measured here. Same size and architecture as the default, so it is a " +
+            "straight swap, and never the default.",
+    )
+
+    fun all(): List<ModelEntry> = listOf(primary) + optional + heretic
 
     fun byId(id: String): ModelEntry? = all().firstOrNull { it.id == id }
 

@@ -107,3 +107,26 @@ screen shows "unverified". To pin a digest:
 Never use download size as the only fit signal. `ResourceManager` models the peak
 instead: weights + KV cache + compute buffers + app baseline, compared against
 free memory, with the numbers shown to the user.
+
+## Qwen3.5-2B Heretic (offered, never the default)
+
+| | |
+|---|---|
+| Repo | `jordanwoodson/Qwen3.5-2B-heretic-GGUF` |
+| Revision | `c166d9f30a342a379bbe3299aef938834654e1aa` |
+| File | `Qwen3.5-2B-heretic-Q4_K_M.gguf` |
+| Size | 1,270,807,936 bytes |
+| SHA-256 | `dad8a69dddcd64f2221dd06ae5c46baceb31ed9bd0dec330306d77762c377cf1` |
+| Architecture | `qwen35` (GGUF v3, chat template present) |
+| License | Apache-2.0 |
+
+Verified the same way as the default model: downloaded from the pinned revision,
+hashed locally, header parsed. It is a reduced-refusal rebuild of the same base
+model at the same size, so it is a straight swap and costs nothing to ignore.
+
+The publisher reports 3/100 refusals against 97/100 for its base model. Those are
+the publisher's numbers, not measured here. See `docs/MODEL_EVALUATION.md`.
+
+Reduced model refusals do not change application security: `PolicyGate`, approval
+binding, the path guard and the SSRF checks are unchanged and are what actually
+protect the user.

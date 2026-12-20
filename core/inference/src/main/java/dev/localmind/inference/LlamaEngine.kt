@@ -74,7 +74,7 @@ class LlamaEngine : InferenceEngine {
         val parser = ChatStreamParser()
         val job = launch(Dispatchers.IO) {
             try {
-                NativeLlama.completion(
+                val completed = NativeLlama.completion(
                     handle = handle,
                     prompt = prompt,
                     maxTokens = params.maxTokens,
@@ -90,7 +90,16 @@ class LlamaEngine : InferenceEngine {
                     },
                 )
                 for (chunk in parser.flush()) trySend(chunk)
-                trySend(Chunk.Done(stats(), stopped = false))
+                // The native call returns false on failure *and* on a stop. Only
+                // the stop is a normal ending; a failure must not be reported as
+                // a finished answer with a Done chunk.
+                when {
+                    completed -> trySend(Chunk.Done(stats(), stopped = false))
+                    manager.stopRequested -> trySend(Chunk.Done(stats(), stopped = true))
+                    else -> trySend(
+                        Chunk.Failure("Generation failed in the native engine. The model may be out of memory."),
+                    )
+                }
             } catch (t: Throwable) {
                 trySend(Chunk.Failure(t.message ?: "Engine error", t))
             } finally {

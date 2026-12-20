@@ -124,9 +124,21 @@ class ModelLifecycleManager {
     }
 
     /** Marks the start of a generation. Returns false when it must not run. */
+    /**
+     * True when the user asked this generation to stop.
+     *
+     * The native call returns false both when it failed and when it was stopped,
+     * so the two have to be told apart here: a stop is a normal end, a failure is
+     * not.
+     */
+    @Volatile
+    var stopRequested: Boolean = false
+        private set
+
     fun beginGeneration(): Boolean {
         if (handle == 0L) return false
         if (_state.value.phase == EngineState.Phase.UNLOADING) return false
+        stopRequested = false
         generating.set(true)
         _state.value = _state.value.copy(phase = EngineState.Phase.GENERATING)
         return true
@@ -140,6 +152,7 @@ class ModelLifecycleManager {
     }
 
     fun cancel() {
+        stopRequested = true
         val current = handle
         if (current != 0L) runCatching { NativeLlama.stop(current) }
     }

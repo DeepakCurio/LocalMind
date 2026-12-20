@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onCompletion
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,6 +37,12 @@ class ModelDownloader(
      * stays strict instead of being relaxed for testability.
      */
     private val urlPolicy: (String) -> String? = SourceUrlPolicy::check,
+    /**
+     * Address validation. Defaults to the real resolver; tests point it at a
+     * permissive stub because their server is on loopback, and the guard itself
+     * is covered by DnsGuardTest.
+     */
+    private val dnsCheck: (String) -> DnsGuard.Verdict = DnsGuard::checkUrl,
 ) {
 
     /** In-flight calls, so [cancel] can interrupt a blocked socket read. */
@@ -72,6 +79,16 @@ class ModelDownloader(
         }
 
         // 2. Where it comes from has to be a place we are willing to trust.
+        val dns = dnsCheck(entry.downloadUrl)
+        if (dns is DnsGuard.Verdict.Blocked) {
+            emit(
+                DownloadState.Failed(
+                    category = DownloadState.Category.NETWORK,
+                    message = "Refusing ${entry.downloadUrl}: ${dns.reason}",
+                ),
+            )
+            return@flow
+        }
         val policy = urlPolicy(entry.downloadUrl)
         if (policy != null) {
             emit(
@@ -98,13 +115,29 @@ class ModelDownloader(
         var resumed = existing > 0
 
         // 3. Room to work, counting what the partial already holds.
-        val needed = requiredFreeBytes(entry) - existing
+        //
+        // B6: a direct URL is created with sizeBytes = 0, so this used to gate on
+        // the 400 MB margin alone and would start a 1.27 GB transfer with 500 MB
+        // free. When the catalog does not know the size, ask the host.
+        val knownSize = if (entry.sizeBytes > 0) entry.sizeBytes else discoverSize(entry.downloadUrl)
+        if (knownSize > MAX_DOWNLOAD_BYTES) {
+            emit(
+                DownloadState.Failed(
+                    category = DownloadState.Category.STORAGE,
+                    message = "That file is ${knownSize / 1024 / 1024} MB, over the " +
+                        "${MAX_DOWNLOAD_BYTES / 1024 / 1024} MB limit for one model.",
+                ),
+            )
+            return@flow
+        }
+        val expectedBytes = if (knownSize > 0) knownSize else UNKNOWN_SIZE_FLOOR_BYTES
+        val needed = expectedBytes + MARGIN_BYTES - existing
         if (freeSpace() < needed) {
             emit(
                 DownloadState.Failed(
-                    message = "Not enough free space: ${entry.sizeBytes / 1024 / 1024} MB file " +
+                    message = "Not enough free space: ${expectedBytes / 1024 / 1024} MB file " +
                         "+ ${MARGIN_BYTES / 1024 / 1024} MB margin = " +
-                        "${requiredFreeBytes(entry) / 1024 / 1024} MB needed, " +
+                        "${needed / 1024 / 1024} MB needed, " +
                         "${freeSpace() / 1024 / 1024} MB free.",
                     category = DownloadState.Category.STORAGE,
                 ),
@@ -115,7 +148,7 @@ class ModelDownloader(
         emit(
             DownloadState.Progress(
                 bytes = existing,
-                total = entry.sizeBytes,
+                total = if (knownSize > 0) knownSize else entry.sizeBytes,
                 bytesPerSecond = 0,
                 resumed = resumed,
             ),
@@ -446,13 +479,29 @@ class ModelDownloader(
         etagFile.delete()
 
         emit(DownloadState.Done(target, digest, entry.sha256 != null))
-    }.flowOn(Dispatchers.IO)
+    }
+        .flowOn(Dispatchers.IO)
+        // B5: one registry entry per file, removed when the flow ends for any
+        // reason — success, failure, or a cancelled collector.
+        .onCompletion { activeCalls.remove(entry.fileName) }
 
     /**
      * Follows up to [SourceUrlPolicy.MAX_REDIRECTS] redirects, validating each
      * destination. A public host that bounces to a private address is refused
      * rather than followed.
      */
+    /**
+     * B6: asks the host how big the file is, and returns 0 when it will not say.
+     *
+     * A HEAD is enough for Hugging Face and for any sane CDN, and it costs one
+     * round trip instead of discovering the size by filling the disk.
+     */
+    private fun discoverSize(url: String): Long = runCatching {
+        val request = Request.Builder().url(url).head().build()
+        val response = executeChecked(request, "size-probe")
+        response.use { it.header("Content-Length")?.toLongOrNull() ?: 0L }
+    }.getOrDefault(0L)
+
     private fun executeChecked(request: Request, fileName: String): okhttp3.Response {
         var current = request
         var hops = 0
@@ -476,6 +525,13 @@ class ModelDownloader(
                 ?: throw IOException("The host sent an unusable redirect to $location")
             val reason = urlPolicy(next.toString())
             if (reason != null) throw IOException(reason)
+            // B8: the hostname can look public and still resolve to loopback, a
+            // private range or a metadata endpoint. Check the addresses that are
+            // about to be contacted, not only the text of the URL.
+            val verdict = dnsCheck(next.toString())
+            if (verdict is DnsGuard.Verdict.Blocked) {
+                throw IOException("Refusing the redirect to ${next.host}: ${verdict.reason}")
+            }
             current = current.newBuilder().url(next).build()
         }
     }
@@ -488,6 +544,12 @@ class ModelDownloader(
         const val MARGIN_BYTES = 400L * 1024 * 1024
 
         fun requiredFreeBytes(entry: ModelEntry): Long = entry.sizeBytes + MARGIN_BYTES
+
+        /** One model, 4 GiB. Above this the user is downloading something else. */
+        const val MAX_DOWNLOAD_BYTES = 4L * 1024 * 1024 * 1024
+
+        /** When the host will not say how big the file is, demand this much free. */
+        const val UNKNOWN_SIZE_FLOOR_BYTES = 2L * 1024 * 1024 * 1024
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)

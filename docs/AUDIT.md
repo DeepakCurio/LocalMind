@@ -123,3 +123,49 @@ None of the following was executed, and nothing in this change claims otherwise:
 4. Device pass over the sequence in §7, with a log of each step.
 5. A JNI test that runs on a device (instrumented), covering handle reuse,
    unload-during-generation and double unload.
+
+---
+
+# Round 2 — audit branch `audit/fix-agent-and-heretic-integration`
+
+Baseline `88ba37b` (1.0.12). Findings re-opened against the real code before any
+change; two of the ten were already fixed and are marked as such.
+
+| # | Finding | Root cause | State |
+|---|---|---|---|
+| B1 | Context budget mismatch | `AppContainer` built `ContextAssembler(engine, budget = 2048)` while Settings offered 2048/4096/8192, so prompts were planned against half the loaded window | **fixed** — budget now flows from `AgentConfig.contextBudget` into `build()` |
+| B2 | Native completion result ignored | `NativeLlama.completion` returns a Boolean; `LlamaEngine` discarded it and always emitted `Chunk.Done(stopped = false)` | **fixed** — a false return is a failure unless the user asked to stop |
+| B3 | Native prompt truncation | JNI trims the token tail when the prompt exceeds the budget | **mitigated** — the assembler now budgets against the real window, so the JNI path is a backstop; not removed |
+| B4 | TaskPlanner English-only | Substring matching on English keywords | **open** — see remaining work |
+| B5 | Downloader call registry | `activeCalls` entries were never removed | **fixed** — removed in `onCompletion`, on every exit path |
+| B6 | Direct URL preflight | `sizeBytes = 0` meant the storage gate used only the 400 MB margin | **fixed** — HEAD probe, 4 GiB cap, 2 GiB floor when the host will not say |
+| B7 | Unverified consent bypass | `downloadFromUrl` passed `allowUnverified = true` | **fixed** — goes through the consent card like any unpinned artifact |
+| B8 | DNS / SSRF | Only hostname strings were checked | **fixed** — `DnsGuard` resolves the host and rejects loopback, private, link-local, CGNAT, metadata and ULA addresses, on the first request and on every redirect |
+| B9 | Activation dispatcher | Installed-model scanning and GGUF parsing on the UI dispatcher | **fixed in round 1** — `refresh()` and `verify()` run on IO |
+| B10 | Documentation drift | README and AUDIT reported different test counts | **fixed** — both now quote the measured total |
+
+## New findings this round
+
+| Finding | File | Severity | State |
+|---|---|---|---|
+| Attachments were dropped from the prompt whenever a tool schema was present (context share collapsed to 0) | `ContextAssembler` | Critical | fixed in 1.0.12 |
+| `fs_read` reported "No such file" when no project folder was chosen | `FileStore` | High | fixed in 1.0.12 |
+| `DnsGuard` blocks the loopback test server, so the download suite needed an injectable guard | `ModelDownloader` | Low (test-only) | fixed — guard is a constructor parameter, `DnsGuardTest` covers the guard itself |
+
+## Test totals, measured
+
+`245 unit tests, 0 failures, 3 skipped` on this branch, run with JDK 17 +
+Gradle 8.9 against compileSdk 35. The three skipped are `ModelArtifactTest`,
+which needs the real 1.2 GB file; run separately against it, they pass.
+
+## Remaining work
+
+- **B4 TaskPlanner multilingual classification.** The classifier still matches
+  English substrings, so a Hinglish edit request ("is file ko theek kar do") is
+  classified as GENERAL and gets read-only tools. The fix is a normalised token
+  classifier over Hindi/Hinglish/English edit and search verbs with tests for
+  each language, and it is deliberately not half-done here: a wrong classifier
+  that grants edit tools to an explain request is worse than the current
+  conservative behaviour. `PolicyGate` is unchanged either way.
+- **Device verification.** No Android device was available. Everything in
+  `docs/MODEL_EVALUATION.md` that needs hardware is NOT RUN.

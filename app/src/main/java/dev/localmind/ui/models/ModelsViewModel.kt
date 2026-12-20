@@ -230,7 +230,10 @@ class ModelsViewModel(
             role = dev.localmind.data.model.Role.EXPERIMENTAL,
             notes = "Downloaded from a URL you provided. No checksum is recorded, so it is unverified.",
         )
-        download(entry, allowUnverified = true)
+        // B7: a URL the user pasted has no pinned digest, so it goes through the
+        // same visible consent as any other unverified artifact. It used to pass
+        // allowUnverified = true here, which skipped the consent card entirely.
+        download(entry, allowUnverified = false)
     }
 
     fun download(entry: ModelEntry, allowUnverified: Boolean = false) {

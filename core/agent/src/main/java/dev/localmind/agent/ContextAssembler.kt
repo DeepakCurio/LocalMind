@@ -32,6 +32,12 @@ data class AssembledContext(
  */
 class ContextAssembler(
     private val engine: InferenceEngine,
+    /**
+     * Fallback only. The real budget is the configured context window, passed
+     * per call: the assembler used to be built with a hardcoded 2048 while the
+     * UI offered 4096 and 8192, so the prompt was planned against half the
+     * window the engine had actually been loaded with.
+     */
     private val budget: Int = 2048,
 ) {
 
@@ -43,6 +49,8 @@ class ContextAssembler(
         tools: List<ToolSpec>,
         thinkingEnabled: Boolean,
         answerReserve: Int = 600,
+        /** The engine's actual context window. Never larger than what was loaded. */
+        contextBudget: Int = budget,
     ): AssembledContext {
         var exact = false
         fun count(text: String): Int {
@@ -66,7 +74,7 @@ class ContextAssembler(
         // `available` collapsed to its 300-token floor and every attached file was
         // dropped — the model was answering "I cannot read files" while the file
         // sat in the request.
-        val usable = (budget - systemTokens - schemaTokens).coerceAtLeast(300)
+        val usable = (contextBudget - systemTokens - schemaTokens).coerceAtLeast(300)
         val answerRoom = minOf(answerReserve, usable / 3)
         val available = (usable - answerRoom).coerceAtLeast(200)
 
@@ -79,26 +87,26 @@ class ContextAssembler(
         }
 
         // 1. attached context, newest first
-        var contextBudget = contextShare
+        var blockBudget = contextShare
         val keptBlocks = mutableListOf<String>()
         var droppedBlocks = 0
         for (block in blocks.asReversed()) {
-            if (contextBudget < 100) {
+            if (blockBudget < 100) {
                 droppedBlocks++
                 continue
             }
-            val text = block.text.take(contextBudget * 3)
+            val text = block.text.take(blockBudget * 3)
             val tokens = count(text)
-            if (tokens <= contextBudget) {
+            if (tokens <= blockBudget) {
                 keptBlocks.add(0, wrap(block, text))
-                contextBudget -= tokens
+                blockBudget -= tokens
             } else {
                 droppedBlocks++
             }
         }
 
         // 2. history, newest first
-        var historyBudget = available - promptTokens - (contextShare - contextBudget)
+        var historyBudget = available - promptTokens - (contextShare - blockBudget)
         val keptHistory = mutableListOf<ChatMessage>()
         var dropped = 0
         for (message in history.asReversed()) {

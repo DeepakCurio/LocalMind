@@ -74,6 +74,9 @@ class ModelDownloadIntegrationTest {
     private fun downloader(): ModelDownloader = ModelDownloader(
         modelsDir = modelsDir,
         freeSpace = { freeSpace },
+        // The test server is on loopback, which the real guard blocks by design.
+        // The guard itself is covered by DnsGuardTest.
+        dnsCheck = { dev.localmind.data.model.DnsGuard.Verdict.Allowed },
         urlPolicy = { url ->
             // The test server is loopback http. Everything else is still judged
             // by the real policy, so a redirect to plain http is refused below.

@@ -141,3 +141,17 @@ apps that do the closest thing (Acode 1.13.8 and Termux), both of which declare
 The one gap this leaves: a file *outside* the chosen project tree cannot be
 opened by path. The importer and the share sheet both go through the document
 picker, which is the supported route and needs no permission.
+
+## Address validation on downloads
+
+`SourceUrlPolicy` validates the text of a URL: https only, no credentials, no
+private-looking hostname. That is necessary and not sufficient — a public name can
+resolve to `127.0.0.1`, to a private range, or to `169.254.169.254`.
+
+`DnsGuard` resolves the host and checks every address it returns: loopback,
+private (RFC1918), link-local, multicast, wildcard, carrier-grade NAT
+(100.64/10), the benchmark range (198.18/15), the metadata endpoints and IPv6
+unique-local addresses. It runs on the first request and again on every redirect
+destination, so a bounce to a private address is refused rather than followed.
+
+A name that fails to resolve is refused too, rather than being allowed through.

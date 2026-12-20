@@ -15,6 +15,7 @@ inspect → plan → patch → approve → execute → verify.
 | Capability | State |
 |---|---|
 | On-device inference (llama.cpp, Qwen3.5-2B Q4_K_M) | Implemented, pinned engine and pinned artifact |
+| Reduced-refusal build (Qwen3.5-2B Heretic) | Offered, never the default |
 | Workspace picker (SAF, persisted grant) | Implemented |
 | Project index: type, files, languages, entry points | Implemented |
 | File read with line ranges, search, symbol search | Implemented |
