@@ -123,7 +123,7 @@ fun ChatScreen(
             items(state.rows, key = { it.id }) { row ->
                 when (row) {
                     is ChatRow.User -> UserBubble(row.text)
-                    is ChatRow.Assistant -> AssistantBlock(row)
+                    is ChatRow.Assistant -> AssistantBlock(row, state)
                     is ChatRow.Notice -> Text(row.text, style = LM.type.caption, color = LM.colors.text3)
                 }
             }
@@ -242,19 +242,26 @@ private fun UserBubble(text: String) {
 }
 
 @Composable
-private fun AssistantBlock(row: ChatRow.Assistant) {
+private fun AssistantBlock(row: ChatRow.Assistant, state: ChatUiState) {
     Column(Modifier.fillMaxWidth()) {
-        if (row.reasoning.isNotBlank()) ReasoningBlock(row.reasoning, row.streaming && row.text.isBlank())
-        for (tool in row.tools) {
-            ToolCardRow(tool)
-            Spacer(Modifier.height(6.dp))
+        // While the answer is still empty, say what is happening and for how
+        // long. A lone ellipsis during a multi-second first-token wait reads as a
+        // hang, which is exactly how it was reported.
+        if (row.streaming && row.text.isBlank()) {
+            ThinkingState(
+                state = state.agentState,
+                reasoningTail = row.reasoning.trim().lines().lastOrNull { it.isNotBlank() },
+                round = state.round,
+                totalRounds = state.totalRounds,
+            )
+            Spacer(Modifier.height(8.dp))
         }
+        if (row.reasoning.isNotBlank()) ReasoningBlock(row.reasoning, row.streaming && row.text.isBlank())
+        ActivityRail(row.tools)
         if (row.text.isNotBlank()) {
             // Rendered, not dumped: code blocks get a Copy button, tables read as
             // tables, and the answer is never truncated to fit a card.
             MarkdownText(row.text)
-        } else if (row.streaming) {
-            Text("…", style = LM.type.body, color = LM.colors.text3)
         }
         if (row.text.isNotBlank() && !row.streaming) {
             Spacer(Modifier.height(8.dp))
@@ -266,7 +273,13 @@ private fun AssistantBlock(row: ChatRow.Assistant) {
                     if (stats.tokens > 0) {
                         Spacer(Modifier.width(14.dp))
                         Text(
-                            String.format(Locale.ENGLISH, "%d tok · %.1f tok/s", stats.tokens, stats.tokensPerSecond),
+                            String.format(
+                                Locale.ENGLISH,
+                                "%d tok · %.1f tok/s · first %.1fs",
+                                stats.tokens,
+                                stats.tokensPerSecond,
+                                stats.timeToFirstTokenMs / 1000.0,
+                            ),
                             style = LM.type.caption,
                             color = LM.colors.text3,
                         )

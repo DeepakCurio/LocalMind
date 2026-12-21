@@ -160,7 +160,12 @@ class ContextAssembler(
                     "If the request needs one, say in one sentence that the user should pick the folder in " +
                     "Settings → Workspace; never ask them to type a path, and do not repeat the request.")
             }
-            appendLine("Today is ${SimpleDateFormat("EEEE, d MMMM yyyy, HH:mm", Locale.ENGLISH).format(Date())}.")
+            // Date only, never the minute. The system prompt is the first thing
+            // in every request, and a prompt that changes every minute can never
+            // share a cached prefix — the engine re-processes the whole thing on
+            // every turn, which is seconds of prefill on a phone. A stable prefix
+            // is the precondition for any prefix caching at all.
+            appendLine("Today is ${SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(Date())}.")
             appendLine()
             appendLine("Working rules:")
             appendLine("- Inspect before you claim. Read the file; do not invent paths, symbols or line numbers.")
