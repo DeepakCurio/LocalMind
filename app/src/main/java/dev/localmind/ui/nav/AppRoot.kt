@@ -236,6 +236,9 @@ fun AppRoot(container: AppContainer) {
                         onThinking = chatVm::setThinking,
                         onRemoveAttachment = chatVm::clearAttachment,
                         onOpenDrawer = { scope.launch { drawer.open() } },
+                        onOpenProject = { navController.navigate(Destination.Project.route) },
+                        onSendAfterFolder = chatVm::sendAfterFolder,
+                        onDismissFolder = chatVm::dismissFolderRequest,
                     )
                 }
                 composable(Destination.Project.route) {

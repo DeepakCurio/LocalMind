@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import dev.localmind.agent.AgentState
 import dev.localmind.tools.ErrorCode
 import dev.localmind.ui.common.Divider
+import dev.localmind.ui.common.Emphasis
 import dev.localmind.ui.common.LMCard
 import dev.localmind.ui.common.PrimaryButton
 import dev.localmind.ui.common.SecondaryButton
@@ -77,6 +78,9 @@ fun ChatScreen(
     onThinking: (Boolean) -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onOpenDrawer: () -> Unit,
+    onOpenProject: () -> Unit = {},
+    onSendAfterFolder: () -> Unit = {},
+    onDismissFolder: () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
 
@@ -129,6 +133,18 @@ fun ChatScreen(
             // The verification line ("Nothing was executed or changed, so
             // nothing is verified") was a sentence about the absence of work,
             // printed after every chat reply. It is gone.
+        }
+
+        // A project task with no folder: the app asks, not the model. The typed
+        // message is still in the field, and picking a folder sends it.
+        state.needsFolderFor?.let {
+            FolderRequestCard(
+                state = state.workspaceState,
+                empty = state.workspaceEmpty,
+                onPick = onOpenProject,
+                onSend = onSendAfterFolder,
+                onDismiss = onDismissFolder,
+            )
         }
 
         state.pendingConfirm?.let { pending ->
@@ -192,6 +208,60 @@ fun ChatScreen(
             onThinking = onThinking,
             onRemoveAttachment = onRemoveAttachment,
         )
+    }
+}
+
+/**
+ * The folder request, in the app's own words.
+ *
+ * A project task cannot run without a folder, and the folder cannot be typed —
+ * access arrives through the system picker. So this asks once, offers the picker,
+ * and keeps the message. It replaces the old behaviour where the model invented
+ * "please provide the folder path" after failing three tools.
+ */
+@Composable
+private fun FolderRequestCard(
+    state: dev.localmind.data.files.FileStore.WorkspaceState,
+    empty: Boolean,
+    onPick: () -> Unit,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    LMCard(emphasis = Emphasis.Accent) {
+        Column(Modifier.padding(2.dp)) {
+            Text(
+                when {
+                    state == dev.localmind.data.files.FileStore.WorkspaceState.UNREADABLE ->
+                        "This task needs the project, but the folder is no longer readable."
+                    empty ->
+                        "That folder is empty. Pick the folder that contains the project."
+                    else ->
+                        "This task needs the project. Pick the folder first."
+                },
+                style = LM.type.body,
+                color = LM.colors.text,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Access comes from Android's folder picker, so a path cannot be typed. " +
+                    "Your message is still in the field.",
+                style = LM.type.caption,
+                color = LM.colors.text3,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton(
+                    text = if (state == dev.localmind.data.files.FileStore.WorkspaceState.UNREADABLE) {
+                        "Pick the folder again"
+                    } else {
+                        "Choose folder"
+                    },
+                    modifier = Modifier.weight(1f),
+                    onClick = onPick,
+                )
+                SecondaryButton("Not now", onClick = onDismiss)
+            }
+        }
     }
 }
 

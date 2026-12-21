@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.localmind.AppContainer
 import dev.localmind.agent.AgentConfig
+import dev.localmind.data.files.FileStore
 import dev.localmind.data.files.ProjectInstructions
 import dev.localmind.agent.AgentEvent
 import dev.localmind.agent.AgentState
@@ -54,6 +55,12 @@ data class ChatUiState(
     val verified: Boolean = false,
     /** Saved conversations, newest first, for the drawer. */
     val conversations: List<ChatConversation> = emptyList(),
+    /** Set when a project task arrived with no usable folder. Holds the message. */
+    val needsFolderFor: String? = null,
+    /** What the workspace looks like right now, from the file store. */
+    val workspaceState: FileStore.WorkspaceState = FileStore.WorkspaceState.NONE,
+    /** True when the folder is granted but has no files in it. */
+    val workspaceEmpty: Boolean = false,
     val currentChatId: String = "",
     /** Installed models, for the composer's model menu. */
     val installedModels: List<String> = emptyList(),
@@ -137,11 +144,14 @@ class ChatViewModel(
     private suspend fun pollDevice() {
         while (true) {
             val memory = container.probe.memory()
+            val workspace = runCatching { container.files.workspaceState() }
+                .getOrDefault(FileStore.WorkspaceState.NONE)
             // The coordinator, not the engine and not a setting: one answer to
             // "is a model loaded" for every screen.
             val runtime = container.modelRuntime.state.value
             _state.update {
                 it.copy(
+                    workspaceState = workspace,
                     memoryFreeMb = memory.availableMb,
                     modelLabel = if (runtime.isLoaded) {
                         runtime.fileName ?: "model loaded"
@@ -282,6 +292,16 @@ class ChatViewModel(
         }
     }
 
+    /** The user dismissed the folder request; the message stays in the field. */
+    fun dismissFolderRequest() = _state.update { it.copy(needsFolderFor = null, workspaceEmpty = false) }
+
+    /** After picking a folder, send the message that was held back. */
+    fun sendAfterFolder() {
+        val pending = _state.value.needsFolderFor ?: return
+        _state.update { it.copy(needsFolderFor = null, input = pending) }
+        send()
+    }
+
     /** Renames a saved chat. The list is a Flow, so it updates itself. */
     fun renameChat(id: String, title: String) {
         val clean = title.trim().take(64)
@@ -305,6 +325,30 @@ class ChatViewModel(
         if (prompt.isEmpty() || _state.value.streaming) return
 
         job = viewModelScope.launch {
+            // Blueprint case B, and the bug in the report: a project task with no
+            // usable folder was sent to the model, every tool failed, and the model
+            // asked the user to type a path — which the app cannot accept, because
+            // access comes from the system picker. The decision is made here,
+            // before a token is generated, and the message stays in the field.
+            val plan = TaskPlanner.plan(prompt, ordinaryRounds = 6, complexRounds = 10)
+            if (plan.needsProject) {
+                val workspace = runCatching { container.files.workspaceState() }
+                    .getOrDefault(FileStore.WorkspaceState.NONE)
+                val empty = workspace == FileStore.WorkspaceState.READY &&
+                    runCatching { container.files.list("").isEmpty() }.getOrDefault(false)
+                if (workspace != FileStore.WorkspaceState.READY || empty) {
+                    _state.update {
+                        it.copy(
+                            needsFolderFor = prompt,
+                            workspaceEmpty = empty,
+                            workspaceState = workspace,
+                            error = null,
+                        )
+                    }
+                    return@launch
+                }
+            }
+
             val settings = container.settings.current()
             val history = historyForModel()
             val userId = nextId++

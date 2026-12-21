@@ -38,7 +38,18 @@ object TaskPlanner {
         val maxRounds: Int,
         val allowedTools: Set<String>,
         val reason: String,
-    )
+    ) {
+        /**
+         * True when the request cannot be answered without a project folder.
+         *
+         * An explanation, a research question or an unclear request can be
+         * answered with no workspace. An edit, a search inside the project, or a
+         * build cannot: those need files, so the app asks for the folder before
+         * the model ever sees the request.
+         */
+        val needsProject: Boolean
+            get() = kind == Kind.EDIT || kind == Kind.SEARCH || kind == Kind.EXECUTE
+    }
 
     private val readOnly = setOf(
         "project_info", "fs_list", "fs_read", "fs_search", "symbol_search",
