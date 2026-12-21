@@ -125,6 +125,11 @@ class AgentOrchestrator(
             SkillRegistry.select(prompt, plan.kind)?.let {
                 add(ContextBlock(label = it.title, text = SkillRegistry.block(it), source = "skill:${it.id}"))
             }
+            // A worked example of the loop, for the two kinds a small model most
+            // often skips steps on.
+            TrajectoryExamples.forKind(plan.kind)?.let {
+                add(ContextBlock(label = "Example", text = it, source = "example:trajectory"))
+            }
             addAll(config.blocks)
         }
 
