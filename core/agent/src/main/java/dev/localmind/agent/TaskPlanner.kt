@@ -72,9 +72,13 @@ object TaskPlanner {
         // English
         "fix", "change", "add", "update", "refactor", "rename", "remove", "delete",
         "implement", "write", "create", "patch", "edit", "modify", "correct",
-        // Hinglish
-        "theek", "thik", "badlo", "badal", "jodo", "hatao", "likho", "banao",
-        "sudharo", "sahi",
+        // Hinglish. The stems matter: "bana kar do" and "bana do" are how a
+        // request to create something is actually typed, and "banao" alone missed
+        // both — which is why a website request reached the model with no project
+        // and came back asking for a folder path.
+        "theek", "thik", "badlo", "badal", "jodo", "hatao", "likho", "likh",
+        "banao", "bana", "banawo", "banado", "banade", "banade",
+        "sudharo", "sahi", "banao", "make",
         // Hindi
         "ठीक", "बदलो", "बदल", "जोड़ो", "हटाओ", "लिखो", "बनाओ", "सुधारो", "सही",
     )

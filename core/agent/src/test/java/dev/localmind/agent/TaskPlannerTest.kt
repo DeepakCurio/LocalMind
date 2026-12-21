@@ -160,4 +160,29 @@ class TaskPlannerTest {
     fun `tokens keep devanagari whole`() {
         assertEquals(listOf("इस", "फ़ाइल", "को", "ठीक", "करो"), TaskPlanner.tokenize("इस फ़ाइल को ठीक करो"))
     }
+
+    // --- the website request from the report --------------------------------
+
+    @Test
+    fun `hinglish create requests are edits, so the folder check can run`() {
+        // The exact text that reached the model with no project and came back
+        // asking for a path. It has to be an EDIT, or the preflight never runs.
+        for (prompt in listOf(
+            "muja ak achi she website bana kar do premium and luxury website",
+            "ek website bana do",
+            "make a landing page",
+            "naya project banao",
+        )) {
+            val plan = plan(prompt)
+            assertEquals("$prompt must be an edit", TaskPlanner.Kind.EDIT, plan.kind)
+            assertTrue("$prompt needs the project", plan.needsProject)
+        }
+    }
+
+    @Test
+    fun `a bare continuation is not an edit`() {
+        // "to do" was the second message in the report; it must not be read as an
+        // instruction to write anything.
+        assertFalse(plan("to do").needsProject)
+    }
 }
