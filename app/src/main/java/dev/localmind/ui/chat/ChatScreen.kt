@@ -119,7 +119,6 @@ fun ChatScreen(
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (state.rows.isEmpty()) item { WelcomeBlock() }
             items(state.rows, key = { it.id }) { row ->
                 when (row) {
                     is ChatRow.User -> UserBubble(row.text)
@@ -193,36 +192,6 @@ fun ChatScreen(
             onThinking = onThinking,
             onRemoveAttachment = onRemoveAttachment,
         )
-    }
-}
-
-@Composable
-private fun WelcomeBlock() {
-    Column(Modifier.padding(top = 24.dp)) {
-        Text("Coding agent, phone ke andar.", style = LM.type.title, color = LM.colors.text)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Pick a project folder, then ask. It reads the real files, shows you a diff, " +
-                "and only says a test passed when a test actually ran.",
-            style = LM.type.body,
-            color = LM.colors.text2,
-        )
-        Spacer(Modifier.height(20.dp))
-        LMCard {
-            Column {
-                Text("Try", style = LM.type.caption, color = LM.colors.text3)
-                Spacer(Modifier.height(8.dp))
-                listOf(
-                    "Is folder ka project type aur entry point batao",
-                    "HomeViewModel mein null crash kahan se aata hai?",
-                    "Ye function samjhao aur ek test likho",
-                    "Working tree mein kya change hua hai?",
-                ).forEach { line ->
-                    Text("·  $line", style = LM.type.body, color = LM.colors.text2)
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-        }
     }
 }
 

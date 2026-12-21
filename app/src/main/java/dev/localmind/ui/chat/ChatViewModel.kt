@@ -109,8 +109,18 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch {
-            val existing = runCatching { container.conversations.observeAll().first() }.getOrDefault(emptyList())
-            if (existing.isEmpty()) newChat() else openChat(existing.first().id)
+            // One-time cleanup for the rows the old behaviour left behind: a
+            // "New chat" with no messages is not a conversation.
+            runCatching {
+                container.conversations.observeAll().first()
+                    .filter { it.title == "New chat" }
+                    .forEach { stale ->
+                        if (container.messages.list(stale.id).isEmpty()) container.conversations.delete(stale.id)
+                    }
+            }
+            // Opening the app always starts a new chat. The saved ones stay in
+            // the drawer; nothing is restored over the composer.
+            newChat()
         }
         viewModelScope.launch {
             container.settings.settings.collect { settings ->
@@ -168,27 +178,26 @@ class ChatViewModel(
 
     fun onInputChange(text: String) = _state.update { it.copy(input = text) }
 
-    /** Starts a fresh conversation and leaves the old one saved. */
+    /**
+     * Starts a fresh conversation.
+     *
+     * This writes nothing. It used to insert a "New chat" row immediately, so
+     * every launch and every tap left an empty entry in the drawer — history that
+     * recorded a chat the user never had. The row is created by [send] instead,
+     * with the first message as its title.
+     */
     fun newChat() {
-        val now = System.currentTimeMillis()
-        val id = "chat-$now"
-        viewModelScope.launch {
-            runCatching {
-                container.conversations.upsert(
-                    ConversationEntity(id = id, title = "New chat", createdAt = now, updatedAt = now),
-                )
-            }
-            _state.update {
-                it.copy(
-                    currentChatId = id,
-                    rows = emptyList(),
-                    input = "",
-                    error = null,
-                    notice = null,
-                    verification = null,
-                    verified = false,
-                )
-            }
+        val id = "chat-${System.currentTimeMillis()}"
+        _state.update {
+            it.copy(
+                currentChatId = id,
+                rows = emptyList(),
+                input = "",
+                error = null,
+                notice = null,
+                verification = null,
+                verified = false,
+            )
         }
     }
 
@@ -316,22 +325,29 @@ class ChatViewModel(
 
             runCatching {
                 val chatId = _state.value.currentChatId
+                val now = System.currentTimeMillis()
+                val title = prompt.replace('\n', ' ').trim().take(48).ifBlank { "Chat" }
+                // The conversation exists from the moment it has a message, and
+                // never before: this is what keeps empty drafts out of history.
+                val existing = container.conversations.byId(chatId)
+                if (existing == null) {
+                    container.conversations.upsert(
+                        ConversationEntity(id = chatId, title = title, createdAt = now, updatedAt = now),
+                    )
+                } else {
+                    container.conversations.touch(
+                        id = chatId,
+                        at = now,
+                        title = existing.title.takeIf { it == "New chat" }?.let { title },
+                    )
+                }
                 container.messages.insert(
                     MessageEntity(
                         conversationId = chatId,
                         role = ChatMessage.USER,
                         content = prompt,
-                        createdAt = System.currentTimeMillis(),
+                        createdAt = now,
                     ),
-                )
-                // The drawer shows the first thing the user asked, not "New chat".
-                val conversation = container.conversations.byId(chatId)
-                container.conversations.touch(
-                    id = chatId,
-                    at = System.currentTimeMillis(),
-                    title = conversation?.title
-                        ?.takeIf { it == "New chat" }
-                        ?.let { prompt.replace('\n', ' ').trim().take(48) },
                 )
             }
 
