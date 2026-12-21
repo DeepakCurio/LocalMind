@@ -32,6 +32,8 @@ data class SettingsUiState(
     val audit: List<AuditEntity> = emptyList(),
     val auditExport: String? = null,
     val message: String? = null,
+    /** Read from the platform on every refresh, never from a stored flag. */
+    val allFilesGranted: Boolean = false,
 )
 
 class SettingsViewModel(
@@ -110,6 +112,31 @@ class SettingsViewModel(
      * A foreground service is not enough on some OEM builds, and the honest fix
      * is the user granting it, not the app fighting the task killer.
      */
+    /**
+     * Opens the system screen for all-files access.
+     *
+     * Special access cannot be granted from a dialog: the user has to flip it on a
+     * system screen, so this asks once, at the point of use, and reports the real
+     * state afterwards.
+     */
+    fun requestAllFiles() = launch {
+        val intent = dev.localmind.data.files.StorageAccess.allFilesIntent(appContextHolder)
+        runCatching { appContextHolder.startActivity(intent) }
+            .onSuccess {
+                _state.update {
+                    it.copy(message = "Turn on \"All files access\" for LocalMind, then come back")
+                }
+            }
+            .onFailure {
+                _state.update { it.copy(message = "This build cannot open the all-files screen") }
+            }
+        refreshAllFiles()
+    }
+
+    fun refreshAllFiles() = _state.update {
+        it.copy(allFilesGranted = dev.localmind.data.files.StorageAccess.hasAllFiles())
+    }
+
     fun requestBatteryExemption() = launch {
         val intent = android.content.Intent(
             android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,

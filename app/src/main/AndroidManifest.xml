@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -11,6 +12,20 @@
          connection reads as "offline" instead of surfacing as a timeout after
          two minutes. Normal permission, no dialog. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Optional broad file access, off unless the user turns it on.
+         The project folder normally arrives through the Storage Access Framework,
+         which grants exactly one tree. Some folders cannot be reached that way —
+         a project inside Download/ or Android/data on an OEM build — and the
+         Project screen shows "0 files" for them. This permission is what fixes
+         that case. It is special access, never requested at launch: the user taps
+         a row in Settings and the system screen does the granting.
+         Play policy restricts it to file managers and similar tools; an app
+         distributed outside Play is not bound by that, and this is documented in
+         docs/ANDROID_PERMISSION_AUDIT.md. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <!-- Long inference and build jobs run in a foreground service, and some OEM
          builds stop even that. The user asks for the exemption from Settings;

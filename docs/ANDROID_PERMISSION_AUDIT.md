@@ -28,8 +28,9 @@ uses-permission: dev.localmind.debug.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | normal (special access) | app | some OEM builds stop a foreground service | `SettingsViewModel.requestBatteryExemption()` | **yes, user-initiated from Settings only** | n/a | Play restricts the *direct request* dialog; it is only opened from a settings row the user tapped |
 | `com.termux.permission.RUN_COMMAND` | dangerous (3rd-party) | app | the optional Termux backend | `TermuxBackend` | granted by Termux when the user enables it | detection exists; see `docs/INTEGRATION_AUDIT.md` | none |
 | `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | signature | **a transitive library** | internal broadcast receivers | none of ours | n/a | n/a | none |
+| `MANAGE_EXTERNAL_STORAGE` | **special access** | app (1.9.2) | reading a project folder SAF cannot reach | `StorageAccess`, `FileStore` | **user-initiated only**, from Settings → Workspace → File access | n/a — the system screen owns it | **restricted**: Play allows it for file managers and similar tools; this app ships outside Play and the row says so |
 
-Deliberately **not** declared: `MANAGE_EXTERNAL_STORAGE`, `READ/WRITE_EXTERNAL_STORAGE`,
+Deliberately **not** declared: `READ/WRITE_EXTERNAL_STORAGE`,
 `VIBRATE`, `RECEIVE_BOOT_COMPLETED`, `SYSTEM_ALERT_WINDOW`, camera, microphone,
 contacts, location, SMS. The project folder arrives through the Storage Access
 Framework, which grants exactly one tree.
@@ -76,3 +77,29 @@ audit does not chase it.
 - Whether the foreground notification actually appears on API 33+ with the
   permission denied (NOT RUN — and per the P1 above, the code path suggests it
   does not).
+
+## Change in 1.9.2: all-files access
+
+The project folder arrives through the Storage Access Framework, which grants one
+tree and is still the default. It is not enough everywhere: a project inside
+`Download/`, or under `Android/data` on some OEM builds, lists as empty through
+SAF, and the Project screen shows `0 files` for a folder that plainly has files.
+
+`MANAGE_EXTERNAL_STORAGE` is now declared, with `tools:ignore="ScopedStorage"`.
+It is **never requested at launch**. `StorageAccess` reads the real state from
+`Environment.isExternalStorageManager()` — never from a stored flag, which would
+drift the moment the user revoked it — and the Settings row opens the system
+screen at the point of use. The row explains what it fixes and that it is special
+access.
+
+Play policy restricts this permission to file managers and similar tools. This app
+is distributed through GitHub releases, not Play, and the documentation says so
+rather than pretending the restriction does not exist.
+
+## Approval before write, delete and share
+
+Checked in code, not assumed: `PolicyGate` puts `fs_write` behind
+`Tier.APPROVAL_WRITE` (a diff and a tap), and `fs_delete` and `fs_share` behind
+`Tier.HIGH_RISK`, which always asks — "The agent wants to move a file to the
+trash", "The agent wants to open the share sheet for a file". No setting can turn
+those two into silent operations.

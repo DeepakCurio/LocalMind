@@ -75,6 +75,7 @@ fun SettingsScreen(
     onOpenBrowser: () -> Unit,
     onOpenJobs: () -> Unit,
     onTheme: (String) -> Unit,
+    onAllFiles: () -> Unit,
 ) {
     var page by remember { mutableStateOf(SettingsPage.Index) }
 
@@ -126,6 +127,7 @@ fun SettingsScreen(
                     onOpenProject = onOpenProject,
                     onOpenChanges = onOpenChanges,
                     onOpenJobs = onOpenJobs,
+                    onAllFiles = onAllFiles,
                 )
                 SettingsPage.Network -> NetworkPage(
                     state = state,
@@ -411,6 +413,7 @@ private fun WorkspacePage(
     onOpenProject: () -> Unit,
     onOpenChanges: () -> Unit,
     onOpenJobs: () -> Unit,
+    onAllFiles: () -> Unit,
 ) {
     SectionLabel("Project")
     LMCard {
@@ -428,6 +431,28 @@ private fun WorkspacePage(
             )
             Spacer(Modifier.height(Space.m))
             SecondaryButton("Choose or change the folder", Modifier.fillMaxWidth(), onClick = onOpenProject)
+        }
+    }
+
+    SectionLabel("File access")
+    LMCard {
+        Column {
+            MetricRow("All files access", if (state.allFilesGranted) "Granted" else "Not granted")
+            Spacer(Modifier.height(Space.s))
+            Text(
+                "The folder picker grants one tree, which is enough for most projects. Some folders " +
+                    "cannot be read that way — a project inside Download, or under Android/data on some " +
+                    "phones — and the Project screen shows 0 files for them. This is the permission that " +
+                    "fixes that case. It is never requested at launch; Android grants it on its own screen.",
+                style = LM.type.caption,
+                color = LM.colors.text3,
+            )
+            Spacer(Modifier.height(Space.m))
+            SecondaryButton(
+                if (state.allFilesGranted) "Manage all files access" else "Allow all files access",
+                Modifier.fillMaxWidth(),
+                onClick = onAllFiles,
+            )
         }
     }
 
