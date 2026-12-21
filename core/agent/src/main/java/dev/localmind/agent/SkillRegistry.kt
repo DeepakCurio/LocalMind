@@ -76,6 +76,26 @@ object SkillRegistry {
             """.trimIndent(),
         ),
         Skill(
+            id = "reverse-api",
+            title = "Turn a site into an API",
+            kinds = setOf(TaskPlanner.Kind.RESEARCH, TaskPlanner.Kind.EXPLAIN, TaskPlanner.Kind.EDIT),
+            triggers = setOf(
+                "api", "endpoint", "reverse", "json", "scrape", "crawl", "har",
+                "reverse engineer", "reverse-engineer",
+            ),
+            procedure = """
+                Turning a site into an API, in this app:
+                1. api_discover {url} -> the endpoint URLs the page references.
+                2. api_probe {url} on one of them -> status, content type and the JSON shape.
+                3. Repeat 2 for each endpoint the client needs. A 401 or 403 means it wants a
+                   session or a header; say so instead of guessing one.
+                4. Write the typed client into the project with patch_preview, one file, with
+                   the shape you actually saw. Never invent a field.
+                This app cannot capture network traffic: there is no HAR, so an endpoint that is
+                only visible at runtime must be found by reading the page or asked for.
+            """.trimIndent(),
+        ),
+        Skill(
             id = "security-audit",
             title = "Check a change for security",
             kinds = setOf(TaskPlanner.Kind.EXPLAIN, TaskPlanner.Kind.SEARCH, TaskPlanner.Kind.EDIT),

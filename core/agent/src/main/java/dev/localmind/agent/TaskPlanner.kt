@@ -65,6 +65,8 @@ object TaskPlanner {
 
     private val researchTools = setOf(
         "web_search", "web_open", "web_find_in_page", "web_fetch_document", "docs_search",
+        // Reading an API is research: both are GET, both need the network grant.
+        "api_discover", "api_probe",
     )
 
     /** English, Hinglish and Hindi, because the app is used in all three. */

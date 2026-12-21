@@ -28,6 +28,8 @@ import dev.localmind.platform.AndroidSharer
 import dev.localmind.platform.WebViewController
 import dev.localmind.tools.ApprovalContext
 import dev.localmind.tools.ApprovalTokenStore
+import dev.localmind.tools.browser.ApiDiscoverTool
+import dev.localmind.tools.browser.ApiProbeTool
 import dev.localmind.tools.browser.DocsSearchTool
 import dev.localmind.tools.browser.SafeFetcher
 import dev.localmind.tools.browser.WebFetchDocumentTool
@@ -201,6 +203,8 @@ class AppContainer(context: Context) {
             WebFindInPageTool(settings, fetcher),
             WebFetchDocumentTool(settings, fetcher, extract),
             DocsSearchTool(settings, fetcher),
+            ApiDiscoverTool(settings, fetcher),
+            ApiProbeTool(settings, fetcher),
             MemorySaveTool(memory),
             MemoryRecallTool(memory),
         ),

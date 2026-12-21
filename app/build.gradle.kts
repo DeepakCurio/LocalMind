@@ -13,8 +13,8 @@ android {
         applicationId = "dev.localmind"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.9.3"
+        versionCode = 28
+        versionName = "1.10.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
