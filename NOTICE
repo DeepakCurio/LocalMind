@@ -1,0 +1,10 @@
+Local-Coding-AI
+Copyright 2026 DeepakCurio
+
+This project includes or obtains third-party components under their own
+licenses. Their copyright and license terms remain with their respective
+rightsholders. See THIRD_PARTY_NOTICES.md and docs/MODEL_LICENSES.md.
+
+The Apache License, Version 2.0 applies to the original project materials
+identified as project-owned in this repository. It does not relicense
+third-party code, native binaries, model weights, datasets, or services.

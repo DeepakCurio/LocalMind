@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Launcher foreground: the M mark.
+
+    Geometry from the supplied 512-unit artwork, scaled into the adaptive-icon
+    safe zone. The mark's box with its stroke is 234 x 242 units; at 0.18 that is
+    42 x 44 dp, centred at (54, 54) — inside the 72 dp guaranteed-visible square
+    and inside the circle a round launcher mask draws (that circle is 66 dp, and
+    the diagonal of the mark's box is 61 dp).
+
+    The stroke stays a stroke, so the joins and the flat caps are the ones the
+    artwork specifies: round joins, butt caps. The gradient runs corner to corner
+    like the original, from light blue at the top left to deep blue at the bottom
+    right.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:scaleX="0.18"
+        android:scaleY="0.18"
+        android:translateX="7.9"
+        android:translateY="5.4">
+
+        <path
+            android:pathData="M168,362 L168,178 L256,300 L344,178 L344,362"
+            android:strokeWidth="58"
+            android:strokeLineCap="butt"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="153"
+                    android:startY="149"
+                    android:endX="359"
+                    android:endY="391">
+                    <item android:offset="0" android:color="#DCEBFF" />
+                    <item android:offset="0.40" android:color="#96C6F9" />
+                    <item android:offset="1" android:color="#2C5B8E" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>
